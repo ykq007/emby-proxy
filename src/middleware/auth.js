@@ -35,9 +35,7 @@ export async function requireAuth(request, env, url) {
         return null;
     }
     const isPanelOrApi = url.pathname === '/' || url.pathname.startsWith('/api/');
-    // 仅 POST /api/tg-webhook 免鉴权（其他方法走管理鉴权，避免 GET 等绕过）
-    const isTgWebhookPost = url.pathname === '/api/tg-webhook' && request.method === 'POST';
-    if (isPanelOrApi && !isTgWebhookPost) {
+    if (isPanelOrApi) {
         const providedToken = getCookie(request, 'admin_token');
         if (providedToken !== EXPECTED_TOKEN) {
             // 鉴权失败 → D1 限流 + Fail2ban 自动封禁；超阈值/已封禁回 429。

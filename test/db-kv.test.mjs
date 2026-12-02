@@ -28,12 +28,10 @@ import {
     COUNTRY_ALLOWLIST_KEY,
     HOTLINK_ALLOW_HOSTS_KEY,
     EMBY_LAST_ROLLUP_TS_KEY,
-    TG_ALERTS_MUTED_UNTIL_KEY,
     EMBY_SHARED_USERNAME_KEY,
     EMBY_SHARED_PASSWORD_ENC_KEY,
     countryAllowlistCodec,
     hotlinkHostsCodec,
-    muteUntilCodec,
 } from '../src/db/kv.js';
 
 // ---------------------------------------------------------------------------
@@ -73,8 +71,7 @@ test('key registry: every kv_config key is a distinct non-empty string', () => {
         COUNTRY_ALLOWLIST_KEY,
         HOTLINK_ALLOW_HOSTS_KEY,
         EMBY_LAST_ROLLUP_TS_KEY,
-        TG_ALERTS_MUTED_UNTIL_KEY,
-        EMBY_SHARED_USERNAME_KEY,
+            EMBY_SHARED_USERNAME_KEY,
         EMBY_SHARED_PASSWORD_ENC_KEY,
     ];
     for (const k of keys) {
@@ -89,8 +86,8 @@ test('key registry: every kv_config key is a distinct non-empty string', () => {
 // ---------------------------------------------------------------------------
 
 test('kvGet: no env.DB → codec default (null) for every key, does not throw', async () => {
-    for (const key of [COUNTRY_ALLOWLIST_KEY, HOTLINK_ALLOW_HOSTS_KEY, TG_ALERTS_MUTED_UNTIL_KEY, SCHEMA_VERSION_KEY]) {
-        assert.equal(await kvGet({}, key), key === TG_ALERTS_MUTED_UNTIL_KEY ? 0 : null);
+    for (const key of [COUNTRY_ALLOWLIST_KEY, HOTLINK_ALLOW_HOSTS_KEY, SCHEMA_VERSION_KEY]) {
+        assert.equal(await kvGet({}, key), null);
     }
 });
 
@@ -98,7 +95,6 @@ test('kvGet: missing row (never written) → codec default', async () => {
     const env = { DB: makeDB() };
     assert.equal(await kvGet(env, COUNTRY_ALLOWLIST_KEY), null);
     assert.equal(await kvGet(env, HOTLINK_ALLOW_HOSTS_KEY), null);
-    assert.equal(await kvGet(env, TG_ALERTS_MUTED_UNTIL_KEY), 0);
     assert.equal(await kvGet(env, SCHEMA_VERSION_KEY), null);
 });
 
@@ -147,29 +143,15 @@ test('round-trip: hotlink hosts — writing a Set round-trips through serialize/
 });
 
 // ---------------------------------------------------------------------------
-// Round-trip: mute-until timestamp
+// kvDelete
 // ---------------------------------------------------------------------------
 
-test('round-trip: mute-until — write a unix-seconds number, read back the same integer', async () => {
+test('kvDelete clears a key, next kvGet returns the codec default', async () => {
     const env = { DB: makeDB() };
-    const until = Math.floor(Date.now() / 1000) + 1800;
-    await kvSet(env, TG_ALERTS_MUTED_UNTIL_KEY, until);
-    assert.equal(await kvGet(env, TG_ALERTS_MUTED_UNTIL_KEY), until);
-});
-
-test('round-trip: mute-until — kvDelete clears it, next kvGet returns 0 (not muted)', async () => {
-    const env = { DB: makeDB() };
-    await kvSet(env, TG_ALERTS_MUTED_UNTIL_KEY, Math.floor(Date.now() / 1000) + 60);
-    assert.ok(await kvGet(env, TG_ALERTS_MUTED_UNTIL_KEY) > 0);
-    await kvDelete(env, TG_ALERTS_MUTED_UNTIL_KEY);
-    assert.equal(await kvGet(env, TG_ALERTS_MUTED_UNTIL_KEY), 0);
-});
-
-test('mute-until codec: non-numeric / zero / negative input parses to 0', () => {
-    assert.equal(muteUntilCodec.parse('not-a-number'), 0);
-    assert.equal(muteUntilCodec.parse('0'), 0);
-    assert.equal(muteUntilCodec.parse(null), 0);
-    assert.equal(muteUntilCodec.parse(undefined), 0);
+    await kvSet(env, EMBY_LAST_ROLLUP_TS_KEY, '1700000000');
+    assert.equal(await kvGet(env, EMBY_LAST_ROLLUP_TS_KEY), '1700000000');
+    await kvDelete(env, EMBY_LAST_ROLLUP_TS_KEY);
+    assert.equal(await kvGet(env, EMBY_LAST_ROLLUP_TS_KEY), null);
 });
 
 // ---------------------------------------------------------------------------

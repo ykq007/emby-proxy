@@ -24,8 +24,6 @@ import {
     upsertRoute,
     importRoute,
     deleteRoute,
-    seedKeepaliveBaseline,
-    markKeepaliveReminded,
     cacheEmbyAuthToken,
     clearEmbyAuthCache,
     UPSERT_COLUMNS,
@@ -179,17 +177,6 @@ test('reorderRoutes: empty items array is a no-op', async () => {
     const batchesBefore = db.batchCalls.length;
     await reorderRoutes({ DB: db }, []);
     assert.equal(db.batchCalls.length, batchesBefore, 'empty items must not issue a batch call');
-});
-
-test('seedKeepaliveBaseline / markKeepaliveReminded: keepalive bookkeeping never invalidates', async () => {
-    const db = makeDB();
-    await primeWarmCache(db);
-
-    await seedKeepaliveBaseline({ DB: db }, 'a', 1000);
-    assert.equal(await isWarm(db), true);
-
-    await markKeepaliveReminded({ DB: db }, ['a', 'b'], 2000);
-    assert.equal(await isWarm(db), true);
 });
 
 test('cacheEmbyAuthToken / clearEmbyAuthCache: auth-cache bookkeeping never invalidates', async () => {

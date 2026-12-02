@@ -4,8 +4,7 @@
 //   1. 列集常量 —— 每一处针对 routes 的 SELECT/INSERT/UPDATE 用到的列表，
 //      不再由各 caller 手写（曾经 9 处，稍有出入就会漏字段）。
 //   2. routeName() —— "public_alias ∥ remark ∥ prefix" 的展示名规则，
-//      曾经在 status/page.js、tg/views.js、tg/notifications.js、probes/alerts.js
-//      四处各实现一遍。
+//      曾经在多处各实现一遍。
 //   3. 写路径 —— 所有对 routes 的写操作都通过这里，由模块内部依据
 //      "本次写是否触达了 config-cache 缓存的热路径列" 决定是否需要
 //      invalidateConfigCache()，调用方不再各自决定（也不会再有遗漏）。
@@ -39,32 +38,13 @@ export const STATUS_CARD_SELECT = STATUS_CARD_COLUMNS.join(', ');
 export const PROBE_COLUMNS = Object.freeze(['prefix', 'target', 'remark', 'public_alias', 'custom_headers', 'show_on_status', 'media_counts_auto_auth', 'emby_auth_cache']);
 export const PROBE_SELECT = PROBE_COLUMNS.join(', ');
 
-// probes/keepalive.js maybeRemindKeepalive + tg/views.js renderKeepalive：保号提醒需要的字段。
-export const KEEPALIVE_COLUMNS = Object.freeze(['prefix', 'remark', 'public_alias', 'keepalive_days', 'keepalive_last_played_at', 'keepalive_last_reminded_at']);
-export const KEEPALIVE_SELECT = KEEPALIVE_COLUMNS.join(', ');
-
-// tg/views.js renderNode：单节点详情视图。
-export const NODE_DETAIL_COLUMNS = Object.freeze(['prefix', 'remark', 'public_alias', 'last_play', 'keepalive_days', 'keepalive_last_played_at', 'mode']);
-export const NODE_DETAIL_SELECT = NODE_DETAIL_COLUMNS.join(', ');
-
-// 仅节点身份 + 展示名，无其余业务字段：tg/views.js renderList、renderNode 的模糊匹配兜底、renderStatus。
-export const NODE_IDENTITY_COLUMNS = Object.freeze(['prefix', 'remark', 'public_alias']);
-export const NODE_IDENTITY_SELECT = NODE_IDENTITY_COLUMNS.join(', ');
-
-// 给 JOIN 查询用：把列集展开成 "alias.col AS col" 形式（tg/views.js renderStatus 这类
-// routes 与其他表联查、需要显式限定列归属的场景）。
-export function qualifySelect(alias, columns) {
-    return columns.map(c => `${alias}.${c} AS ${c}`).join(', ');
-}
-
-// emby/counts.js refreshLiveCounts + scheduled.js 每日任务 + api/system.js `_counts_now`：
+// emby/counts.js refreshLiveCounts + api/system.js `_counts_now`：
 // 媒体计数刷新一轮所需的节点字段（登录鉴权 + 目标地址）。
 export const MEDIA_COUNTS_REFRESH_COLUMNS = Object.freeze(['prefix', 'target', 'custom_headers', 'emby_auth_cache', 'emby_username', 'emby_password_enc']);
 export const MEDIA_COUNTS_REFRESH_SELECT = MEDIA_COUNTS_REFRESH_COLUMNS.join(', ');
 
 // 仅需要判断节点是否存在 / 遍历全部 prefix 时的最小 SELECT。
 export const PREFIX_SELECT = 'prefix';
-export const PREFIX_REMARK_SELECT = 'prefix, remark';
 
 // api/status.js `/api/status/route-creds`：读取该节点当前的独立凭据状态，用于判断本次提交是否改变了凭据。
 export const ROUTE_CREDS_COLUMNS = Object.freeze(['emby_username', 'emby_password_enc', 'emby_auth_cache']);
@@ -178,20 +158,6 @@ export async function touchKeepalivePlayed(env, prefix, nowSec) {
 // 记录"最后活跃"时间（UI 展示用）。同样是 proxy/engine.js 热路径 waitUntil 调用。
 export async function touchLastPlay(env, prefix, nowTime) {
     return updateRouteColumns(env, prefix, { last_play: nowTime });
-}
-
-// 保号提醒：首次开启但从未播放过时，为 baseline 打桩。
-export async function seedKeepaliveBaseline(env, prefix, nowSec) {
-    return updateRouteColumns(env, prefix, { keepalive_last_played_at: nowSec });
-}
-
-// 保号提醒：批量记录"已提醒"时间戳（仅对发送成功的节点）。
-export async function markKeepaliveReminded(env, prefixes, nowSec) {
-    const list = Array.isArray(prefixes) ? prefixes : [];
-    if (!list.length) return;
-    const updates = list.map(prefix => dbStmt(env, 'UPDATE routes SET keepalive_last_reminded_at = ? WHERE prefix = ?', nowSec, prefix));
-    await dbBatch(env, updates);
-    invalidateIfNeeded(['keepalive_last_reminded_at']);
 }
 
 // 缓存一个新登录到的 Emby AccessToken（emby/auth.js getEmbyToken、emby/tokens.js persistHarvestedToken 共用）。

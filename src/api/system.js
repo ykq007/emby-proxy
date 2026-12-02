@@ -3,7 +3,6 @@ import { ensureSchema } from '../db/schema.js';
 import { dbAll } from '../db/helpers.js';
 import { maybeFetchMediaCounts } from '../emby/counts.js';
 import { readManualRedirectDomains, writeManualRedirectDomains } from '../routing/manual-redirect-allowlist.js';
-import { notify } from '../tg/notifications.js';
 import { invalidateConfigCache } from '../proxy/config-cache.js';
 import { MEDIA_COUNTS_REFRESH_SELECT } from '../routing/route.js';
 
@@ -68,19 +67,6 @@ export async function handleSystem(request, env, ctx, url) {
             return Response.json({ ok: true, routes: (routes || []).length, ms: Date.now() - t0 });
         } catch (e) {
             return Response.json({ ok: false, error: String(e && e.message || e), ms: Date.now() - t0 }, { status: 500 });
-        }
-    }
-
-    // 管理面板：发送一条 Telegram 测试消息（admin auth 由 requireAuth 中间件统一拦截）。
-    if (url.pathname === '/api/tg-test' && request.method === 'POST') {
-        if (!env.TG_BOT_TOKEN || !env.TG_CHAT_ID) {
-            return Response.json({ ok: false, error: 'TG_BOT_TOKEN or TG_CHAT_ID not configured' }, { status: 400 });
-        }
-        try {
-            const result = await notify(env, 'tg-test');
-            return Response.json({ ok: !!(result && result.ok) });
-        } catch (e) {
-            return Response.json({ ok: false, error: String(e && e.message || e) }, { status: 500 });
         }
     }
 

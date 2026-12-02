@@ -24,7 +24,7 @@ export async function handleRequest(request, env, ctx) {
     let r;
 
     // ── 公开端点（鉴权前）────────────────────────────────
-    // trace / edge-info / client_rtt / tg-webhook / OPTIONS / status / public / card
+    // trace / edge-info / client_rtt / OPTIONS / status / public / card
     if (r = await handlePublic(request, env, ctx, url)) return r;
 
     // ── 鉴权门控（admin_token cookie）─────────────────────

@@ -102,7 +102,7 @@ function body(n, shown) {
                 ${r.group_name ? html`<dt>分组</dt><dd>${r.group_name}</dd>` : ''}
                 <dt>请求头</dt><dd>${keys.length ? keys.join(', ') : '无'}</dd>
                 <dt>海报缓存</dt><dd>${r.cache_img !== 'off' ? '开' : html`<span class="st warn">已关闭</span>`}</dd>
-                ${keep ? html`<dt>保号提醒</dt><dd><span class="${keep.warn ? 'st warn' : ''}" title="超期未观看会通过 Telegram 提醒">${keep.text}</span></dd>` : ''}
+                ${keep ? html`<dt>保号提醒</dt><dd><span class="${keep.warn ? 'st warn' : ''}">${keep.text}</span></dd>` : ''}
                 <dt>今日播放</dt><dd class="num">${r.todayReqs | 0}<span class="faint"> · 累计 ${r.totalReqs | 0}</span></dd>
                 <dt>今日流量</dt><dd class="num">${r.todayBandwidth || '—'}</dd>
                 <dt>最后活跃</dt><dd class="num">${r.last_play || '暂无播放记录'}</dd>

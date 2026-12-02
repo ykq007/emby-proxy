@@ -1,6 +1,6 @@
 # Emby Proxy
 
-An Emby proxy operations context for managing routed Emby nodes, monitoring health, and presenting operator-facing status through a web console, Telegram, and public share surfaces.
+An Emby proxy operations context for managing routed Emby nodes, monitoring health, and presenting operator-facing status through a web console and public share surfaces.
 
 ## Language
 
@@ -39,10 +39,6 @@ _Avoid_: Status image, public card
 **Cloudflare traffic**:
 Route-level and aggregate traffic data queried from Cloudflare for bandwidth and operator statistics.
 _Avoid_: CF stats, bandwidth stats
-
-**Telegram notification**:
-An operator-facing Telegram message for alerts, reminders, or daily statistics.
-_Avoid_: Bot message, alert text
 
 **Viewer**:
 A person the proxy authenticates itself, who plays through an Emby node's upstream account while keeping their own watch state.

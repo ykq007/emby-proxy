@@ -53,7 +53,7 @@ npm run deploy:plain
 
 ## 后台任务调度
 
-Cloudflare cron 不可靠时(账号级 cron 派发问题),用外部 cron-job.org / GitHub Actions
+Worker 不再配置 Cloudflare cron。需要定时任务时,用外部 cron-job.org / GitHub Actions
 打这两个端点(需 `Cookie: admin_token=<ADMIN_TOKEN>` + `?key=<ADMIN_TOKEN>`):
 
 - `GET /api/_probe_now`   每 1 分钟

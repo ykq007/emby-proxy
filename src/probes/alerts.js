@@ -1,11 +1,9 @@
 import { dbAll, dbStmt, dbBatch } from '../db/helpers.js';
-import { notify } from '../tg/notifications.js';
-import { routeName, idleAuthCacheCleanupStmt } from '../routing/route.js';
+import { idleAuthCacheCleanupStmt } from '../routing/route.js';
 import { kvGet, kvSetStmt, EMBY_LAST_ROLLUP_TS_KEY } from '../db/kv.js';
 
 const EMBY_RAW_RETENTION_S = 24 * 3600;
 const EMBY_HOURLY_RETENTION_S = 7 * 86400;
-const EMBY_OUTAGE_THRESHOLD_S = 900;
 const EMBY_HARVEST_IDLE_DROP_S = 7 * 86400;
 
 export async function maybeRollupHourly(env, now) {
@@ -37,53 +35,5 @@ export async function maybeRollupHourly(env, now) {
         if (stmts.length) await dbBatch(env, stmts);
     } catch (e) {
         console.log('maybeRollupHourly error:', e.message);
-    }
-}
-
-export async function runAlertFSM(env, routes, probes, now) {
-    try {
-        const stateRows = await dbAll(env, `SELECT prefix, first_fail_at, last_alert_at, alert_kind FROM emby_probe_state`);
-        const stateMap = new Map();
-        for (const r of (stateRows.results || [])) stateMap.set(r.prefix, r);
-        const routeMap = new Map(routes.map(r => [r.prefix, r]));
-
-        const upsertAlert = (prefix, firstFail, lastAlert, kind) =>
-            dbStmt(env, `INSERT OR REPLACE INTO emby_probe_state(prefix, first_fail_at, last_alert_at, alert_kind) VALUES(?,?,?,?)`,
-                prefix, firstFail, lastAlert, kind);
-        const stmts = [];
-        const sends = [];
-        for (const p of probes) {
-            const st = stateMap.get(p.prefix) || { first_fail_at: 0, last_alert_at: 0, alert_kind: 'none' };
-            const route = routeMap.get(p.prefix);
-            const name = route ? routeName(route) : p.prefix;
-            if (p.ok) {
-                if (st.alert_kind === 'offline') {
-                    const duration = st.first_fail_at > 0 ? (now - st.first_fail_at) : 0;
-                    sends.push({ kind: 'recovered', name, duration, prefix: p.prefix });
-                    stmts.push(upsertAlert(p.prefix, 0, now, 'recovered'));
-                } else if (st.first_fail_at !== 0 || st.alert_kind !== 'none') {
-                    stmts.push(upsertAlert(p.prefix, 0, st.last_alert_at | 0, 'none'));
-                }
-            } else {
-                const firstFail = st.first_fail_at > 0 ? st.first_fail_at : now;
-                if (st.alert_kind !== 'offline' && (now - firstFail) >= EMBY_OUTAGE_THRESHOLD_S) {
-                    sends.push({ kind: 'offline', name, duration: now - firstFail, prefix: p.prefix });
-                    stmts.push(upsertAlert(p.prefix, firstFail, now, 'offline'));
-                } else if (st.first_fail_at === 0) {
-                    // 从 recovered/none 进入新的失败窗口时，alert_kind 必须 reset 为 none，
-                    // 直到 (now - firstFail) >= 900s（约 3 个探测周期，且每次探测已由
-                    // probe.js 内部重试确认）才会升级为 offline
-                    stmts.push(upsertAlert(p.prefix, firstFail, st.last_alert_at | 0, 'none'));
-                }
-            }
-        }
-        if (stmts.length) await dbBatch(env, stmts);
-        // FSM state is always written above regardless of mute; the mute
-        // window itself is enforced inside notify() (src/tg/notifications.js).
-        if (sends.length) {
-            await notify(env, 'probe-alert', { sends }, now);
-        }
-    } catch (e) {
-        console.log('runAlertFSM error:', e.message);
     }
 }

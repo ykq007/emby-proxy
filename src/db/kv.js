@@ -20,7 +20,6 @@ export const MANUAL_REDIRECT_DOMAINS_KEY = 'manual_redirect_domains';
 export const COUNTRY_ALLOWLIST_KEY = 'proxy_country_allowlist';
 export const HOTLINK_ALLOW_HOSTS_KEY = 'hotlink_allow_hosts';
 export const EMBY_LAST_ROLLUP_TS_KEY = 'emby_last_rollup_ts';
-export const TG_ALERTS_MUTED_UNTIL_KEY = 'tg_alerts_muted_until_ts';
 export const EMBY_SHARED_USERNAME_KEY = 'emby_shared_username';
 export const EMBY_SHARED_PASSWORD_ENC_KEY = 'emby_shared_password_enc';
 // optimized_domains 的 vps789 builtin 列表最近一次成功拉取时间（ms epoch）。
@@ -59,18 +58,9 @@ function serializeHotlinkHosts(hosts) {
     return [...set].join(',');
 }
 
-function parseMuteUntil(raw) {
-    const n = raw ? parseInt(raw, 10) : 0;
-    return Number.isFinite(n) && n > 0 ? n : 0;
-}
-function serializeMuteUntil(untilTs) {
-    return String(parseInt(untilTs, 10) || 0);
-}
-
 const CODECS = {
     [COUNTRY_ALLOWLIST_KEY]: { parse: parseCountryAllowlist, serialize: serializeCountryAllowlist },
     [HOTLINK_ALLOW_HOSTS_KEY]: { parse: parseHotlinkHosts, serialize: serializeHotlinkHosts },
-    [TG_ALERTS_MUTED_UNTIL_KEY]: { parse: parseMuteUntil, serialize: serializeMuteUntil },
 };
 
 // Keys with no registered codec round-trip as plain strings (null when absent).
@@ -88,7 +78,6 @@ function codecFor(key) {
 // round trip via kvGet/kvSet.
 export const countryAllowlistCodec = CODECS[COUNTRY_ALLOWLIST_KEY];
 export const hotlinkHostsCodec = CODECS[HOTLINK_ALLOW_HOSTS_KEY];
-export const muteUntilCodec = CODECS[TG_ALERTS_MUTED_UNTIL_KEY];
 
 // ---------------------------------------------------------------------------
 // Typed accessors

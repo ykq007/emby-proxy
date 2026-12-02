@@ -1,7 +1,7 @@
 import { dbRun, dbAll, dbStmt, dbBatch } from '../db/helpers.js';
 import { ensureSchema } from '../db/schema.js';
 import { probeEmbyNode } from '../emby/client.js';
-import { runAlertFSM, maybeRollupHourly } from './alerts.js';
+import { maybeRollupHourly } from './alerts.js';
 import { PROBE_SELECT } from '../routing/route.js';
 
 export function probeTargetFor(routeTarget) {
@@ -71,7 +71,6 @@ export async function probeAll(env) {
             dbStmt(env, `INSERT OR REPLACE INTO emby_probes(prefix, ts, ok, ms, status) VALUES(?,?,?,?,?)`,
                 p.prefix, now, p.ok ? 1 : 0, p.ms | 0, p.status | 0));
         if (insertStmts.length) await dbBatch(env, insertStmts);
-        await runAlertFSM(env, routes, probes, now);
         await maybeRollupHourly(env, now);
     } catch (e) {
         console.log('probeAll error:', e.message);

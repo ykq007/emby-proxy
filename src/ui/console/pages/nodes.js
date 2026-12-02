@@ -127,7 +127,7 @@ function editorView(root, routes, arg) {
                 <div class="fields">
                     <label class="field"><span>保号提醒（天）</span>
                         <input type="number" name="keepalive_days" class="num" min="0" max="365" placeholder="0" value="${parseInt(r.keepalive_days, 10) || 0}" aria-describedby="nd-ka-hint">
-                        <span class="field-hint" id="nd-ka-hint">超过 N 天未观看将通过 Telegram 提醒，0 = 关闭</span>
+                        <span class="field-hint" id="nd-ka-hint">超过 N 天未观看会在面板标黄，0 = 关闭</span>
                     </label>
                     <label class="field"><span>媒体计数用户名（可选）</span>
                         <input name="emby_username" placeholder="留空使用全局共享账号" value="${r.emby_username || ''}" aria-describedby="nd-acct-hint">

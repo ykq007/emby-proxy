@@ -162,16 +162,3 @@ export async function getFormattedCFTraffic(env, type) {
     if (!result.ok) return result.message;
     return formatBytes(result.bytes);
 }
-
-export function selectTopTrafficRoute(routes, bytesByPrefix) {
-    let maxBytes = 0;
-    let topRoute = null;
-    for (const route of (routes || [])) {
-        const bytes = bytesByPrefix.get(route.prefix) || 0;
-        if (bytes > maxBytes) {
-            maxBytes = bytes;
-            topRoute = route;
-        }
-    }
-    return { route: topRoute, bytes: maxBytes };
-}

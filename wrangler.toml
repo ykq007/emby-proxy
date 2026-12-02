@@ -22,8 +22,9 @@ command = "npm run build && npm run obfuscate"
 [assets]
 directory = "./public"
 
+# 不使用 Cloudflare cron；空数组会在部署时清除已有的计划触发器。
 [triggers]
-crons = ["*/5 * * * *", "0 * * * *", "0 0 * * *"]
+crons = []
 
 # database_id / bucket_name 有意省略：Cloudflare "Deploy to Cloudflare" 按钮会
 # 读取本文件并在部署时自动为每位部署者创建全新的 D1 数据库 / R2 存储桶，然后写回真实 ID。

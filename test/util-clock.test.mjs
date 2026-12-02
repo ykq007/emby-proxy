@@ -1,7 +1,6 @@
 /**
  * Unit tests for the single shared clock/format module (src/util/clock.js).
- * Covers day-string, the UTC 16:00 Beijing-midnight rollover boundary, and
- * duration formatting edges. Node built-in test runner only.
+ * Covers day-string, the UTC 16:00 Beijing-midnight rollover boundary and timestamp formatting. Node built-in test runner only.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,8 +11,6 @@ import {
     beijingDayStr,
     beijingDayWindow,
     formatBeijingTimestamp,
-    formatDuration,
-    htmlEscape,
 } from '../src/util/clock.js';
 
 // ─── BEIJING_OFFSET_MS ──────────────────────────────────────────────────────
@@ -84,56 +81,4 @@ test('formatBeijingTimestamp: renders YYYY-MM-DD HH:MM:SS in Beijing time', () =
         formatBeijingTimestamp(Date.parse('2026-01-01T16:05:09.000Z')),
         '2026-01-02 00:05:09'
     );
-});
-
-// ─── formatDuration ─────────────────────────────────────────────────────────
-
-test('formatDuration: 0 seconds', () => {
-    assert.equal(formatDuration(0), '0s');
-});
-
-test('formatDuration: sub-minute duration has no minute bucket', () => {
-    assert.equal(formatDuration(45), '45s');
-});
-
-test('formatDuration: exactly 1 minute', () => {
-    assert.equal(formatDuration(60), '1m0s');
-});
-
-test('formatDuration: under 1 hour uses m/s buckets', () => {
-    assert.equal(formatDuration(300), '5m0s');
-    assert.equal(formatDuration(3599), '59m59s');
-});
-
-test('formatDuration: exactly 1 hour', () => {
-    assert.equal(formatDuration(3600), '1h0m');
-});
-
-test('formatDuration: hours-and-minutes bucket for >1h, <24h', () => {
-    assert.equal(formatDuration(7200), '2h0m');
-    assert.equal(formatDuration(86399), '23h59m');
-});
-
-test('formatDuration: >24h switches to day bucket', () => {
-    assert.equal(formatDuration(86400), '1d0h');
-    assert.equal(formatDuration(90000), '1d1h');
-    assert.equal(formatDuration(200000), '2d7h');
-});
-
-test('formatDuration: negative/NaN durations clamp to 0', () => {
-    assert.equal(formatDuration(-5), '0s');
-    assert.equal(formatDuration(NaN), '0s');
-});
-
-// ─── htmlEscape ─────────────────────────────────────────────────────────────
-// (Full coverage lives in test/util-svg.test.mjs; a couple of smoke checks here
-// confirm the consolidated module behaves identically to the old duplicates.)
-
-test('htmlEscape: escapes all five entities', () => {
-    assert.equal(htmlEscape(`&<>"'`), '&amp;&lt;&gt;&quot;&#39;');
-});
-
-test('htmlEscape: null/undefined become empty string', () => {
-    assert.equal(htmlEscape(null), '');
-    assert.equal(htmlEscape(undefined), '');
 });

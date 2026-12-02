@@ -1,9 +1,4 @@
 import { jsonResponse } from '../util/json.js';
-import { sendTgStats } from '../stats/telegram.js';
-import { tgSendMessage } from '../tg/client.js';
-import { renderHelp, renderStart } from '../tg/commands.js';
-import { handleStatus, handleKeepalive, handleMute, handleUnmute, handleNode, handleList, handleUnknownCommand } from '../stats/bot-commands.js';
-import { routeCallback } from '../tg/callback-router.js';
 
 export async function handlePublic(request, env, ctx, url, deps = {}) {
     // ==========================================
@@ -84,77 +79,6 @@ export async function handlePublic(request, env, ctx, url, deps = {}) {
                 "Access-Control-Allow-Origin": "*"
             }
         });
-    }
-
-    // Telegram Webhook 拦截
-    if (url.pathname === '/api/tg-webhook' && request.method === 'POST') {
-        try {
-            // Fail closed: 必须配置 secret_token 和 chat_id，否则拒绝
-            if (!env.TG_WEBHOOK_SECRET) {
-                return new Response('Webhook secret not configured', { status: 500 });
-            }
-            if (request.headers.get('x-telegram-bot-api-secret-token') !== env.TG_WEBHOOK_SECRET) {
-                return new Response('Unauthorized', { status: 401 });
-            }
-            const allowedChatId = Number(env.TG_CHAT_ID);
-            if (!env.TG_CHAT_ID || !Number.isFinite(allowedChatId)) {
-                return new Response('Chat ID not configured', { status: 500 });
-            }
-            const body = await request.json();
-            // 统一从各种 update 类型提取 chat_id，再硬绑定
-            const incomingChatId =
-                body?.message?.chat?.id
-                ?? body?.edited_message?.chat?.id
-                ?? body?.channel_post?.chat?.id
-                ?? body?.edited_channel_post?.chat?.id
-                ?? body?.callback_query?.message?.chat?.id;
-            if (incomingChatId !== allowedChatId) {
-                return new Response('OK');
-            }
-            // callback_query 分支：inline button 回调
-            if (body.callback_query) {
-                ctx.waitUntil(routeCallback(env, ctx, body.callback_query));
-                return new Response('OK');
-            }
-            // 普通 message 文本命令
-            if (body.message && typeof body.message.text === 'string') {
-                const rawText = body.message.text.trim();
-                // 解析 cmd 与参数，支持 /cmd@botname 形式
-                const spaceIdx = rawText.indexOf(' ');
-                const head = spaceIdx === -1 ? rawText : rawText.slice(0, spaceIdx);
-                const argText = spaceIdx === -1 ? '' : rawText.slice(spaceIdx + 1).trim();
-                const cmd = head.split('@')[0];
-                if (cmd === '/start') {
-                    if (env.TG_BOT_TOKEN) {
-                        ctx.waitUntil(tgSendMessage(env, { chat_id: allowedChatId, text: renderStart(), parse_mode: 'HTML' }));
-                    }
-                } else if (cmd === '/help') {
-                    if (env.TG_BOT_TOKEN) {
-                        ctx.waitUntil(tgSendMessage(env, { chat_id: allowedChatId, text: renderHelp(), parse_mode: 'HTML' }));
-                    }
-                } else if (cmd === '/stats') {
-                    if (env.DB && env.TG_BOT_TOKEN) {
-                        ctx.waitUntil(sendTgStats(env, allowedChatId));
-                    }
-                } else if (cmd === '/status') {
-                    ctx.waitUntil(handleStatus(env, allowedChatId));
-                } else if (cmd === '/keepalive') {
-                    ctx.waitUntil(handleKeepalive(env, allowedChatId));
-                } else if (cmd === '/mute') {
-                    ctx.waitUntil(handleMute(env, allowedChatId, argText));
-                } else if (cmd === '/unmute') {
-                    ctx.waitUntil(handleUnmute(env, allowedChatId));
-                } else if (cmd === '/node') {
-                    ctx.waitUntil(handleNode(env, allowedChatId, argText));
-                } else if (cmd === '/list') {
-                    ctx.waitUntil(handleList(env, allowedChatId));
-                } else if (cmd.startsWith('/')) {
-                    ctx.waitUntil(handleUnknownCommand(env, allowedChatId, rawText));
-                }
-                // 非命令文本（不以 / 开头）保持静默
-            }
-            return new Response('OK');
-        } catch (e) { return new Response("OK"); }
     }
 
     if (request.method === "OPTIONS") {

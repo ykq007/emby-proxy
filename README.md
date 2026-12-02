@@ -16,17 +16,16 @@
 
 - **多节点反向代理**：通过统一入口转发到一个或多个上游 Emby 服务器，并在 Web 控制台中管理节点与路由。
 - **DNS 与优选域名管理**：从面板直接管理 DNS 记录，以及适合 Cloudflare/CDN 使用的 Emby 路由优选域名。
-- **保活探针与告警**：定期探测每个节点的健康状态，节点离线时可通过 Telegram 发送告警。
+- **节点探针**：探测每个节点的健康状态；可由外部定时调用 `/api/_probe_now` 驱动（见下文「定时任务」）。
 - **流量与媒体统计**：按路由统计带宽/流量，并跟踪媒体库电影、剧集等数量。
 - **响应式 Web 控制台**：使用 `ADMIN_TOKEN` 保护的单一管理面板，用于操作以上所有功能。
-- **可选 Telegram Bot**：支持状态查询、保活检查、告警静音/取消静音、节点列表等 Bot 指令。
 
 ## 一键部署
 
 1. 点击上方 **Deploy to Cloudflare** 按钮。
 2. Cloudflare 会将本仓库 fork 到你的 GitHub 账号，并连接到 Workers Builds。
 3. Cloudflare 会自动为本次部署创建新的 **D1 数据库** 和 **R2 存储桶**，无需手动准备资源。
-4. 部署向导会提示你填写环境变量：至少设置 `ADMIN_TOKEN`（必填）。`CF_*` 与 `TG_*` 变量都是可选项，可以留空。
+4. 部署向导会提示你填写环境变量：至少设置 `ADMIN_TOKEN`（必填）。`CF_*` 变量都是可选项，可以留空。
 5. Cloudflare 会自动构建（含代码混淆）并部署 Worker。
 
 不需要手动执行 SQL 或迁移命令。D1 schema 会在首次请求时通过 `ensureSchema()` 自动迁移。
@@ -51,15 +50,12 @@ wrangler secret put ADMIN_TOKEN
 | `CF_ZONE_ID` | 否 | 配合 `CF_API_TOKEN` 管理指定域名的 DNS 记录。 | Cloudflare Dashboard 对应域名的 overview 页面。 |
 | `CF_DOMAIN` | 否 | 创建和管理 DNS 记录、优选域名时使用的根域名。 | 已添加到 Cloudflare 的自有域名。 |
 | `CF_WORKER_NAME` | 否 | 通过 Cloudflare API 管理 Worker placement/部署区域时需要。 | Cloudflare Dashboard 中显示的 Worker 脚本名称。 |
-| `TG_BOT_TOKEN` | 否 | 启用 Telegram Bot：告警、状态查询、保活、静音、列表等指令。 | 从 [@BotFather](https://t.me/BotFather) 创建 Bot 获取。 |
-| `TG_CHAT_ID` | 否 | Bot 发送告警和回复的 chat/user ID。 | 向 Bot 发消息后，通过 `getUpdates` 等方式查看 chat ID。 |
-| `TG_WEBHOOK_SECRET` | 否 | 校验传入的 `/api/tg-webhook` 请求确实来自 Telegram。 | 自行生成任意随机字符串，并在注册 webhook 时使用同一个值。 |
 
-留空的 `CF_*` / `TG_*` 变量只会禁用对应功能，其余功能仍可正常使用。
+留空的 `CF_*` 变量只会禁用对应功能，其余功能仍可正常使用。
 
 ## 后续启用高级功能
 
-部署时不必填写 `CF_*` / `TG_*`。需要时随时补充即可：
+部署时不必填写 `CF_*`。需要时随时补充即可：
 
 - **Dashboard**：Workers & Pages → 你的 Worker → Settings → Variables and Secrets → 添加变量。多数变量会在下一次请求时生效，无需重新部署。
 - **CLI**：
@@ -70,9 +66,6 @@ wrangler secret put CF_ACCOUNT_ID
 wrangler secret put CF_ZONE_ID
 wrangler secret put CF_DOMAIN
 wrangler secret put CF_WORKER_NAME
-wrangler secret put TG_BOT_TOKEN
-wrangler secret put TG_CHAT_ID
-wrangler secret put TG_WEBHOOK_SECRET
 ```
 
 ## 观看账号（Viewers）
@@ -91,15 +84,14 @@ wrangler secret put TG_WEBHOOK_SECRET
 
 ## 架构
 
-- **Cloudflare Worker**：整个应用以单个 Worker (`src/index.js`) 运行，负责路由、反向代理、管理 API 与 Telegram webhook。
+- **Cloudflare Worker**：整个应用以单个 Worker (`src/index.js`) 运行，负责路由、反向代理与管理 API。
 - **D1（绑定名 `DB`）**：持久化节点/路由、DNS 记录、探针历史、媒体计数、鉴权限流等状态，schema 在运行时自动迁移。
 - **R2（绑定名 `POSTER_CACHE`）**：缓存 Emby 海报/图片响应以降低源站带宽；配合 30 天对象生命周期、仅图片且不超过 5MB 的保护规则，控制在免费额度内。
-- **Cron 触发器**：三条计划任务（`*/5 * * * *`、每小时、每天）驱动节点探测与媒体计数刷新（见 `src/scheduled.js`）。
 - **静态资源（`public/`）**：面板 CSS/JS 通过 `[assets]` 直接由 Cloudflare 边缘返回，命中缓存时不进入 Worker 逻辑。
 
-## Cron 可靠性
+## 定时任务
 
-Cloudflare 会自动配置三条 cron：`*/5 * * * *`（探针）、`0 * * * *`（每小时）、`0 0 * * *`（每天）。如果你所在账号或套餐的 cron 派发不稳定，可以用外部服务驱动同样的任务，例如 GitHub Actions、监控服务或自己的 cron 主机：
+本 Worker 不配置 Cloudflare cron 触发器。如需定期探测节点或刷新媒体计数，可用外部服务（GitHub Actions、监控服务或自己的 cron 主机）调用以下端点：
 
 ```bash
 # 每约 1 分钟调用一次：作为节点探针的冗余 watchdog（数据仍新鲜时会自限流）
