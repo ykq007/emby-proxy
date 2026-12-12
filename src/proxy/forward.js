@@ -12,9 +12,21 @@ const IMG_REQ_RE = /\.(jpe?g|gif|png|svg|ico|webp|avif)$/i;
 const IMG_PATH_RE = /(\/Images\/|\/Icons\/|\/Branding\/|\/emby\/covers\/)/i;
 function isImageReq(pathname) { return IMG_REQ_RE.test(pathname) || IMG_PATH_RE.test(pathname); }
 
-// 反代核心健壮性常量
-const MAX_RETRY_BODY_BYTES = 8 * 1024 * 1024; // 8MB：超过此值的请求体不缓冲、不重试
-const MAX_UPSTREAM_TIMEOUT_MS = 15000;        // F2: 每个上游单次超时
+const STATIC_REQ_RE = /\.(js|css|woff2?|ttf|otf|map|webmanifest|srt|ass|vtt|sub)$/i;
+const MAX_UPSTREAM_TIMEOUT_MS = 15000;
+const CONDITIONAL_HEADERS = ['range', 'if-range', 'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since'];
+const PERSONAL_HEADERS = ['authorization', 'cookie', 'x-emby-token', 'x-mediabrowser-token', 'x-emby-authorization'];
+const hasAny = (headers, keys) => keys.some(k => headers.has(k));
+
+// R2 只存完整的公共图片，没有条件请求、分段或按用户区分表示的能力。
+function canShareAsset(headers, search) {
+    if (hasAny(headers, PERSONAL_HEADERS) || headers.has('cache-control') || headers.has('pragma')) return false;
+    // 查询串是 R2 键的一部分。只接受常见的图片变体和静态资源版本参数。
+    for (const key of new URLSearchParams(search).keys()) {
+        if (!/^(tag|v|version|width|height|maxwidth|maxheight|fillwidth|fillheight|quality|format|cropwhitespace|enableimageenhancers)$/i.test(key)) return false;
+    }
+    return true;
+}
 
 // request：客户端请求（头、方法、请求体照它发；它的 URL 决定代理自身 origin 与响应改写的判定）。
 // t: { targets: 节点地址[], path: 节点上的路径, search: 查询串（默认 request 的）, mode, customHeaders,
@@ -32,25 +44,21 @@ export async function forwardToNode(request, env, ctx, t) {
     // ==========================================
     // 2.8 无伪装模式下的源站反代 (含强力防 403 引擎)
     // ==========================================
-    const hasBody = request.method !== 'GET' && request.method !== 'HEAD' && !!request.body;
-    let bodyBuffer = null;
-    if (hasBody) {
-        const buf = await request.clone().arrayBuffer();
-        if (buf.byteLength <= MAX_RETRY_BODY_BYTES) { bodyBuffer = buf; }
-        // 超过上限：bodyBuffer 保持 null，走单次流式发送、不做协议/403 重试
-    }
-    // 请求体可重放时（无体 或 已缓冲）才允许协议回退 / 403 级联重试
-    const canRetry = !hasBody || bodyBuffer !== null;
-
-    // R2 海报缓存读取：仅 GET 图片 + 本节点 + 开启缓存 + 已绑定 bucket。命中直接返回，省一次回源。
-    const r2Key = (matchedPrefix && enableCache && env.POSTER_CACHE && request.method === 'GET' && isImageReq(url.pathname))
-        ? posterCacheKey(matchedPrefix, remainingPath + url.search) : null;
+    // 只重试无请求体的读取。写操作可能已被上游接受，不能因超时再次发送。
+    // Viewer 的 401 重登由其网关单独判断；此处不克隆、缓冲或重放请求体。
+    const canRetry = !request.body && (request.method === 'GET' || request.method === 'HEAD');
+    const conditional = hasAny(request.headers, CONDITIONAL_HEADERS);
+    const image = isImageReq(url.pathname);
+    const staticAsset = image || STATIC_REQ_RE.test(url.pathname);
+    const canCache = enableCache && staticAsset && request.method === 'GET' && !conditional
+        && matchedPrefix && remainingPath && !customHeadersRaw && canShareAsset(request.headers, search);
+    const r2Key = canCache && image && env.POSTER_CACHE ? posterCacheKey(matchedPrefix, remainingPath + search) : null;
     if (r2Key) {
         const cached = await r2GetImage(env, r2Key);
         if (cached) return cached;
     }
 
-    let finalResponse = null; let lastError = null;
+    let finalResponse = null;
     let triedUpstreamIndex = -1; let triedUpstreamCount = 0;
 
     // #14: 上游故障转移循环耗时（从进入循环前到拿到 finalResponse/耗尽为止）。
@@ -60,52 +68,63 @@ export async function forwardToNode(request, env, ctx, t) {
         const targetUrlStr = targetUrls[i] + remainingPath + search; const targetUrl = new URL(targetUrlStr);
         const newHeaders = buildUpstreamHeaders(request, targetUrl, currentMode, customHeadersRaw);
 
-        const isStaticOrImage = /\.(jpg|jpeg|gif|png|svg|ico|webp|js|css|woff2?|ttf|otf|map|webmanifest|srt|ass|vtt|sub)$/i.test(targetUrl.pathname) || /(\/Images\/|\/Icons\/|\/Branding\/|\/emby\/covers\/)/i.test(targetUrl.pathname);
-
         // F2: 每个上游 15s 超时；超时按上游失败处理并故障转移
         const abortCtrl = new AbortController();
         const timeoutId = setTimeout(() => abortCtrl.abort(), MAX_UPSTREAM_TIMEOUT_MS);
 
-        let fetchInit = { method: request.method, headers: newHeaders, redirect: 'manual', signal: abortCtrl.signal };
+        const fetchInit = { method: request.method, headers: newHeaders, redirect: 'manual', signal: abortCtrl.signal };
 
-        // 静态资源走边缘缓存；其余一律显式 cacheTtl:0 绕开缓存层——不写 cf 时
-        // 部分源站（自身也在 Cloudflare 后面、每次响应都带 Set-Cookie + BYPASS）
-        // 会让回源请求卡死到 15s 超时，而探测用的 cf:{cacheTtl:0} 始终 200。
-        fetchInit.cf = (isStaticOrImage && enableCache)
-            ? { cacheEverything: true, cacheTtl: 86400 }
-            : { cacheTtl: 0 };
+        // 只让完整的静态 GET 使用边缘缓存。200 遵守源站指令，不强制覆盖 private/no-store。
+        // 其他资源保留原有的零 TTL 回源路径；条件/范围请求明确绕过缓存。
+        if (canCache) fetchInit.cf = { cacheEverything: true, cacheTtlByStatus: { '201-599': -1 } };
+        else if (conditional || staticAsset) fetchInit.cache = 'no-store';
+        else fetchInit.cf = { cacheTtl: 0 };
 
-        if (hasBody) {
-            if (bodyBuffer !== null) { fetchInit.body = bodyBuffer; }
-            else { fetchInit.body = request.body; fetchInit.duplex = 'half'; }
-        }
+        if (request.body) { fetchInit.body = request.body; fetchInit.duplex = 'half'; }
 
         triedUpstreamCount++;
         try {
             let response = await fetchWithSchemeFallback(targetUrl, fetchInit, canRetry);
-            clearTimeout(timeoutId);
-            // 源站 403 → 逐级调整请求头重试（同一上游内）
-            if (response.status === 403 && canRetry) {
+            // 条件和范围请求不能走会剥掉这些头的降级路径。
+            if (response.status === 403 && canRetry && !conditional) {
                 const cascaded = await attempt403Cascade(targetUrl, newHeaders, fetchInit, currentMode);
-                if (cascaded) response = cascaded;
+                if (cascaded) {
+                    response.body?.cancel().catch(() => {});
+                    response = cascaded;
+                }
             }
-            if (response.status === 502 || response.status === 503 || response.status === 504) { markUpstreamFailure(targetUrls[i], Date.now()); lastError = new Error(`Node ${i + 1} returned HTTP ${response.status}`); continue; }
-            markUpstreamSuccess(targetUrls[i]);
+            if (response.status === 502 || response.status === 503 || response.status === 504) {
+                markUpstreamFailure(targetUrls[i], Date.now());
+                if (canRetry) {
+                    response.body?.cancel().catch(() => {});
+                    continue;
+                }
+            } else {
+                markUpstreamSuccess(targetUrls[i]);
+            }
             triedUpstreamIndex = i;
             finalResponse = response; break;
-        } catch (err) {
-            clearTimeout(timeoutId);
-            // AbortError 视为超时 → 故障转移
+        } catch {
             markUpstreamFailure(targetUrls[i], Date.now());
-            lastError = err; continue;
+            if (!canRetry) break;
+        } finally {
+            clearTimeout(timeoutId);
         }
     }
 
     const upstreamMs = Date.now() - tUpstreamStart;
 
-    if (!finalResponse) return new Response("Worker Proxy Failover Exhausted. All nodes failed. Last Error: " + (lastError?.message || 'Unknown Error'), { status: 502 });
+    if (!finalResponse) {
+        const message = canRetry ? 'Worker Proxy Failover Exhausted.' : 'Upstream request failed; not retried.';
+        return new Response(message, { status: 502, headers: { 'Cache-Control': 'no-store' } });
+    }
 
+    // Location 相对实际响应 URL 解析；合成响应可能没有 url，使用胜出地址而非首地址。
+    const upstreamUrl = new URL(finalResponse.url || targetUrls[triedUpstreamIndex] + remainingPath + search);
     const responseHeaders = new Headers(finalResponse.headers);
+    const publicAsset = canCache && finalResponse.status === 200
+        && !hasAny(responseHeaders, ['set-cookie', 'content-range', 'vary']);
+    if (!publicAsset) responseHeaders.set('Cache-Control', 'no-store');
 
     // F2: 可选调试 header，仅在 env.DEBUG_FAILOVER === '1' 时输出
     if (env.DEBUG_FAILOVER === '1') {
@@ -138,7 +157,7 @@ export async function forwardToNode(request, env, ctx, t) {
             let absHost = null;
             try {
                 if (/^https?:\/\//i.test(location)) absHost = new URL(location).host.toLowerCase();
-                else if (location.startsWith('//')) absHost = new URL(new URL(request.url).protocol + location).host.toLowerCase();
+                else if (location.startsWith('//')) absHost = new URL(upstreamUrl.protocol + location).host.toLowerCase();
             } catch (e) {}
             // 显式注入的内存 allowlist（测试/特殊部署用）优先，且本身不产生 D1 读；
             // 否则用已取到的 config.manualRedirectSet（缓存命中即零 D1 读）。
@@ -147,6 +166,9 @@ export async function forwardToNode(request, env, ctx, t) {
                 : (t.manualRedirectSet || new Set());
             if (absHost && hostMatchesAllowlist(absHost, allowlist)) {
                 responseHeaders.set('Access-Control-Allow-Origin', '*');
+                finalResponse.body?.cancel().catch(() => {});
+                responseHeaders.delete('Content-Length');
+                responseHeaders.delete('Content-Encoding');
                 return new Response(null, { status: finalResponse.status, headers: responseHeaders });
             }
 
@@ -155,7 +177,7 @@ export async function forwardToNode(request, env, ctx, t) {
                 responseHeaders.set('Location', `${safePrefix}/${encodeURIComponent(location)}`);
             } else if (location.startsWith('//')) {
                 // 协议相对地址 //host/path：补全协议后按绝对处理
-                const abs = new URL(request.url).protocol + location;
+                const abs = upstreamUrl.protocol + location;
                 responseHeaders.set('Location', `${safePrefix}/${encodeURIComponent(abs)}`);
             } else if (location.startsWith('/')) {
                 // 根相对地址 /path：补回节点前缀，避免客户端逃出代理
@@ -163,7 +185,7 @@ export async function forwardToNode(request, env, ctx, t) {
             } else {
                 // 裸相对地址 foo/bar：相对源站请求地址解析后按绝对处理
                 try {
-                    const abs = new URL(location, targetUrls[0] + remainingPath).href;
+                    const abs = new URL(location, upstreamUrl).href;
                     responseHeaders.set('Location', `${safePrefix}/${encodeURIComponent(abs)}`);
                 } catch (e) { /* 解析失败则保持原样 */ }
             }
@@ -177,8 +199,7 @@ export async function forwardToNode(request, env, ctx, t) {
     // ==========================================
 
     // 🌟 前后端分离核心：前端 origin 已知，响应体里出现的其他 origin 就是泄露的后端地址
-    let frontendOrigin = '';
-    try { frontendOrigin = new URL(targetUrls[0]).origin; } catch (e) { }
+    const frontendOrigin = upstreamUrl.origin;
 
     // 通用 URL 改写：把非前端、非代理自身的绝对 URL 都套上代理前缀
     // 正则只匹配到合法 URL 字符结束（不吃引号、空白、括号、逗号、分号）
@@ -197,7 +218,7 @@ export async function forwardToNode(request, env, ctx, t) {
         });
     }
 
-    const contentType = responseHeaders.get("content-type") || '';
+    const contentType = (responseHeaders.get("content-type") || '').toLowerCase();
     const pathLower = url.pathname.toLowerCase();
 
     // 判断是否需要做响应体重写，避免对不需要处理的请求读取 body
@@ -211,7 +232,7 @@ export async function forwardToNode(request, env, ctx, t) {
         contentType.includes('text/html') || contentType.includes('text/javascript') || contentType.includes('application/javascript')
     );
 
-    if (needsJsonPlayback || needsSystemInfo || needsManifest || needsHtmlJs) {
+    if (request.method !== 'HEAD' && finalResponse.body && (needsJsonPlayback || needsSystemInfo || needsManifest || needsHtmlJs)) {
         try {
             const bodyText = await finalResponse.text();
 
@@ -282,22 +303,16 @@ export async function forwardToNode(request, env, ctx, t) {
             responseHeaders.delete("Content-Length");
             return new Response(bodyText, { status: finalResponse.status, statusText: finalResponse.statusText, headers: responseHeaders });
 
-        } catch (e) {
-            console.log("响应体重写异常:", e.message);
-            // 出错时降级：直接透传原始响应
+        } catch {
+            // text() 失败后原流已不可再读。
+            return new Response('Incomplete upstream response.', { status: 502, headers: { 'Cache-Control': 'no-store' } });
         }
     }
 
-    // 静态资源缓存控制保持不变
-    const isStaticRes = /\.(jpg|jpeg|gif|png|svg|ico|webp|js|css|woff2?|ttf|otf|map|webmanifest|srt|ass|vtt|sub)$/i.test(url.pathname) || /(\/Images\/|\/Icons\/|\/Branding\/|\/emby\/covers\/)/i.test(url.pathname);
-    if (isStaticRes && enableCache) {
+    // 仅为未声明缓存策略的公共资源提供默认值。R2 不能替源站延长有效期。
+    if (publicAsset && !hasAny(responseHeaders, ['cache-control', 'expires', 'pragma', 'cdn-cache-control', 'cloudflare-cdn-cache-control'])) {
         responseHeaders.set('Cache-Control', 'public, max-age=86400');
-        responseHeaders.delete('Expires');
-        responseHeaders.delete('Pragma');
-        // 回源命中的小图异步写入 R2（仅 image/* 且 ≤5MB，由 r2PutImage 内部把关）。
         if (r2Key) r2PutImage(env, r2Key, finalResponse, ctx);
-    } else {
-        responseHeaders.set('Cache-Control', 'no-store');
     }
 
     return new Response(finalResponse.body, { status: finalResponse.status, statusText: finalResponse.statusText, headers: responseHeaders });
