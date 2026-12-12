@@ -1,3 +1,5 @@
+import { removeAdminCookie } from '../middleware/admin-cookie.js';
+
 export function parseCustomHeadersForProbe(raw) {
     if (!raw) return {};
     const out = {};
@@ -97,6 +99,7 @@ export function buildEmbyLoginHeaders(prefix, ua) {
 
 export function buildUpstreamHeaders(request, targetUrl, currentMode, customHeadersRaw) {
     const h = new Headers(request.headers);
+    removeAdminCookie(h);
     h.set("Host", targetUrl.host);
     // 去掉 Accept-Encoding，让源站返回未压缩内容以便正确重写响应体
     h.delete("Accept-Encoding");

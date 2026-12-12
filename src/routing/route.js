@@ -35,7 +35,7 @@ export const STATUS_CARD_COLUMNS = Object.freeze(['prefix', 'public_alias', 'rem
 export const STATUS_CARD_SELECT = STATUS_CARD_COLUMNS.join(', ');
 
 // probes/probe.js probeAll：每轮探测需要的节点字段。
-export const PROBE_COLUMNS = Object.freeze(['prefix', 'target', 'remark', 'public_alias', 'custom_headers', 'show_on_status', 'media_counts_auto_auth', 'emby_auth_cache']);
+export const PROBE_COLUMNS = Object.freeze(['prefix', 'target', 'custom_headers']);
 export const PROBE_SELECT = PROBE_COLUMNS.join(', ');
 
 // emby/counts.js refreshLiveCounts + api/system.js `_counts_now`：

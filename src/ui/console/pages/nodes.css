@@ -58,7 +58,9 @@
 @media (max-width: 760px) {
     .nodes-tbl .nd-wide { display: none; }
     .nd-narrow { display: block; font-size: 12px; margin-top: 2px; }
-    .nodes-tbl td:first-child { white-space: normal; overflow-wrap: anywhere; }
+    .tbl.nodes-tbl { table-layout: fixed; }
+    .tbl.nodes-tbl td { white-space: normal; overflow-wrap: anywhere; }
+    .nodes-tbl a { display: flex; align-items: center; min-height: 44px; min-width: 44px; }
     .nd-head { padding: 12px 16px; }
     .nd-form input:not([type="checkbox"]), .nd-form select, .nd-form .btn.sm, .nd-back { min-height: 44px; }
     .nd-target { grid-template-columns: 44px minmax(0, 1fr) 44px; }

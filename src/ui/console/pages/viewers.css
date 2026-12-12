@@ -13,6 +13,7 @@
 .vw-cell.add { background: none; border-style: dashed; color: var(--tx3); font-size: 15px; }
 .vw-cell:disabled { cursor: not-allowed; color: var(--tx3); border-color: var(--line-soft); }
 .vw-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.vw-caption { display: none; }
 .vw-capcell { width: 120px; min-width: 104px; }
 .hit { display: inline-grid; place-items: center; cursor: pointer; }
 .vw-libs { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px 12px; }
@@ -20,6 +21,16 @@
 
 @media (max-width: 760px) {
     .vw-create { grid-template-columns: minmax(0, 1fr); }
+    /* Keep both editable controls in view, even when a node has a very long alias. */
+    .vw-limits, .vw-limits tbody { display: block; }
+    .vw-limits thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .vw-limits tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+    .vw-limits tbody tr td { padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+    .vw-limits tbody tr td:last-child { text-align: right; }
+    .vw-limits .vw-capcell, .vw-limits .hit { display: flex; align-items: center; gap: 8px; width: auto; }
+    .vw-limits .hit { justify-content: flex-end; }
+    .vw-limits .vw-capcell input { width: 90px; min-width: 0; }
+    .vw-limits .vw-caption { display: inline; flex: none; font: 12px var(--sans); color: var(--tx2); }
     .vw-cell { min-height: 44px; }
     .hit { min-width: 44px; min-height: 44px; }
     .vw-lib { min-height: 44px; }

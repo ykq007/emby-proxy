@@ -7,6 +7,7 @@
 // 上游看到的设备与客户端直连时一致。
 // viewer 不许用浏览器（UA 以 Mozilla/ 开头）：登录和带 ev_ 令牌的请求一律 403，
 // 浏览器 UA 因此不会经 viewer 登录 / 转发到达上游。
+import { requestCountry } from '../proxy/request-gate.js';
 import { dbFirst } from '../db/helpers.js';
 import { isBrowserUa, BROWSER_BLOCKED_MESSAGE } from '../emby/headers.js';
 import { rateLimitFixedWindow, resp429 } from '../db/rate-limit.js';
@@ -108,25 +109,32 @@ export async function handleViewerRequest(request, env, ctx, opts) {
         up = fresh;
     }
 
+    // 普通转发、重试和代理自建的条目请求都会再过一次国家网关。只写新请求，保留原请求不变。
+    const country = requestCountry(request);
+    const forward = (req) => {
+        const next = swapToken(req, token, up.token);
+        if (country) next.headers.set('cf-ipcountry', country);
+        return opts.forward(next);
+    };
+
     // 上游令牌失效 → 以同一设备身份重新登录，再发一次（401 说明上游没收下，任何方法都可安全重放）。
     // 规则在 sync.bend，LAWS.bend 证明观看记录写入与上游账号一致。
     const send = async (req) => {
         const retry = req.clone();
-        let r = await opts.forward(swapToken(req, token, up.token));
+        let r = await forward(req);
         if (Sync.retry(answer(r))) {
             await dropDeviceSession(env, prefix, device);
             const fresh = await loginDevice(env, prefix, up.ident);
             if (!fresh.error) {
                 up = fresh;
-                r = await opts.forward(swapToken(retry, token, up.token));
+                r = await forward(retry);
             }
         }
         return r;
     };
     // 代理自发的上游请求（Resume/NextUp/条目信息）也带上该设备的完整身份。
-    // 这些请求会经 forward 重走国家网关，须带上原请求的 cf-ipcountry，否则开了国家白名单时一律 403。
     const upJson = async (pathQuery) => {
-        const headers = { ...identityHeaders(up.ident, token), 'cf-ipcountry': request.headers.get('cf-ipcountry') || '' };
+        const headers = identityHeaders(up.ident, token);
         const r = await send(new Request(`${url.origin}/${prefix}/emby${pathQuery}`, { headers }));
         return r.ok ? r.json().catch(() => null) : null;
     };

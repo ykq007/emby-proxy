@@ -12,10 +12,10 @@ test('nodeStatus: no card is unmonitored, offline beats playback, a recent play 
     const stale = { last_play: '2026-06-05 10:00:00' };
     assert.equal(nodeStatus(playing, null, NOW), 'off');
     assert.equal(nodeStatus(playing, { ok: false, latest_ts: 0 }, NOW), 'wait');
-    assert.equal(nodeStatus(playing, { ok: false, latest_ts: 1 }, NOW), 'down');
-    assert.equal(nodeStatus(playing, { ok: true, latest_ts: 1 }, NOW), 'live');
-    assert.equal(nodeStatus(stale, { ok: true, latest_ts: 1 }, NOW), 'up');
-    assert.equal(nodeStatus({ last_play: '' }, { ok: true, latest_ts: 1 }, NOW), 'up');
+    assert.equal(nodeStatus(playing, { ok: false, latest_ts: NOW / 1000 - 30 }, NOW), 'down');
+    assert.equal(nodeStatus(playing, { ok: true, latest_ts: NOW / 1000 - 30 }, NOW), 'live');
+    assert.equal(nodeStatus(stale, { ok: true, latest_ts: NOW / 1000 - 30 }, NOW), 'up');
+    assert.equal(nodeStatus({ last_play: '' }, { ok: true, latest_ts: NOW / 1000 - 30 }, NOW), 'up');
 });
 
 const node = (prefix, status, remark = '') => ({ route: { prefix, remark }, status });
@@ -25,15 +25,28 @@ test('sortNodes puts offline nodes first and keeps saved order otherwise', () =>
     assert.deepEqual(sortNodes(list).map(n => n.route.prefix), ['b', 'd', 'a', 'c']);
 });
 
-test('healthVerdict names offline nodes and picks the level by the online share', () => {
+test('healthVerdict reports counts without leaking aliases or remarks', () => {
     assert.deepEqual(healthVerdict(healthStats([])), { text: '尚无反代节点', level: 'off' });
     assert.deepEqual(healthVerdict(healthStats([node('a', 'off')])), { text: '监控未开启', level: 'off' });
-    assert.deepEqual(healthVerdict(healthStats([node('a', 'up'), node('b', 'live')])), { text: '全部节点在线', level: 'ok' });
+    assert.deepEqual(healthVerdict(healthStats([node('a', 'up'), node('b', 'live')])), { text: '全部监控节点在线', level: 'ok' });
     const some = [node('a', 'up'), node('b', 'down', '香港'), node('c', 'up')];
-    assert.deepEqual(healthStats(some), { total: 3, monitored: 3, online: 2, down: ['香港'] });
-    assert.deepEqual(healthVerdict(healthStats(some)), { text: '1 个节点离线：香港', level: 'warn' });
+    assert.deepEqual(healthStats(some), { total: 3, monitored: 3, online: 2, off: 0, wait: 0, stale: 0, down: ['香港'] });
+    assert.deepEqual(healthVerdict(healthStats(some)), { text: '1 个节点离线', level: 'warn' });
     const most = ['a', 'b', 'c', 'd'].map(p => node(p, 'down')).concat(node('e', 'up'));
-    assert.deepEqual(healthVerdict(healthStats(most)), { text: '4 个节点离线：a、b、c 等', level: 'err' });
+    assert.deepEqual(healthVerdict(healthStats(most)), { text: '4 个节点离线', level: 'err' });
+});
+
+test('old or future probes never imply a healthy or failed node, including during playback', () => {
+    const route = { last_play: '2026-06-05 22:26:10' };
+    const check = (age, ok) => nodeStatus(route, { latest_ts: NOW / 1000 - age, ok }, NOW);
+    assert.equal(check(599, true), 'live');
+    assert.equal(check(600, true), 'stale');
+    assert.equal(check(600, false), 'stale');
+    assert.equal(check(-1, true), 'stale');
+    assert.equal(healthVerdict(healthStats([node('a', 'wait')])).level, 'off');
+    const mixed = healthStats([node('a', 'up'), node('b', 'wait'), node('c', 'stale'), node('d', 'off')]);
+    assert.deepEqual(mixed, { total: 4, monitored: 3, online: 1, wait: 1, stale: 1, off: 1, down: [] });
+    assert.deepEqual(healthVerdict(mixed), { text: '1 个节点探测过期', level: 'warn' });
 });
 
 test('probeBars keeps the last n probes, marks slow and failed ones, pads the left', () => {

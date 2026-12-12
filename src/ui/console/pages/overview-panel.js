@@ -6,8 +6,9 @@ import {
     MODES, STATUS, ago, editPayload, headerKeys, keepaliveView, pct, pingView, probeBars, slaGrade,
     sparkPoints, splitTargets,
 } from './overview-model.js';
+import { probeSummary } from './overview-list.js';
 
-export const probesHtml = bars => html`<span class="probes" aria-hidden="true">${bars.map(b => html`<i class="${b}"></i>`)}</span>`;
+export const probesHtml = bars => html`<span class="probes" role="img" aria-label="${probeSummary(bars)}" title="${probeSummary(bars)}">${bars.map(b => html`<i class="${b}"></i>`)}</span>`;
 
 export const sparkHtml = (values, w, h) => {
     const pts = sparkPoints(values, w, h);
@@ -33,6 +34,7 @@ function countsHtml(card) {
 }
 
 function probeHtml(n) {
+    if (n.status === 'unknown') return html`<p class="muted">暂时无法读取探测数据，请返回看板重试。</p>`;
     const c = n.card;
     if (!c) return html`<p class="muted">监控已关闭。不探测状态，也不抓取媒体计数。</p>`;
     const sla = slaGrade(c.avail_30d ?? c.avail_7d);
@@ -71,7 +73,7 @@ function editForm(r) {
 
 function body(n, shown) {
     const r = n.route, a = n.auth || {};
-    const st = STATUS[n.status];
+    const st = STATUS[n.status] || { cls: 'warn', label: '状态未知' };
     const p = pingView(n.ping);
     const keys = headerKeys(r.custom_headers);
     const keep = keepaliveView(r.keepalive_days | 0, r.keepalive_last_played_at | 0);
@@ -113,7 +115,7 @@ function body(n, shown) {
             <label class="ov-switch"><input type="checkbox" class="switch" data-change="monitor" ${monOn ? 'checked' : ''}>
                 <span>监控此节点<span class="faint ov-sm">关闭后不探测状态，也不抓取媒体计数</span></span></label>
             <dl class="kv">
-                <dt>登录态</dt><dd>${a.has_token ? html`<span class="st ok"><i></i>已缓存</span>` : '未登录'}</dd>
+                <dt>登录态</dt><dd>${n.authError ? '暂时无法读取' : a.has_token ? html`<span class="st ok"><i></i>已缓存</span>` : '未登录'}</dd>
                 <dt>账号</dt><dd>${user || '全局共享'}</dd>
                 <dt>上次登录</dt><dd class="num">${when(a.emby_auth_seen_at)}</dd>
                 <dt>最近使用</dt><dd class="num">${when(a.emby_auth_used_at)}</dd>
@@ -135,13 +137,19 @@ export function openDetail(ctx, startPrefix) {
     const form = () => d.body.querySelector('.ov-edit');
 
     d.refresh = () => {
+        d.prefix = prefix;
         const n = ctx.find(prefix);
         if (!n) { d.close(); return; }
         d.querySelector('.panel-title h2').textContent = n.route.remark || '未命名媒体库';
         d.querySelector('.panel-title .muted').textContent = ctx.shown(prefix);
         if (form() && !form().hidden) return;
         const top = d.body.scrollTop;
+        const active = d.body.contains(document.activeElement) && document.activeElement;
+        const selector = active?.dataset?.action ? '[data-action="' + active.dataset.action + '"]'
+            : active?.dataset?.change ? '[data-change="' + active.dataset.change + '"]'
+                : active?.matches?.('a') ? 'a' : null;
         render(d.body, body(n, ctx.shown));
+        if (selector) d.body.querySelector(selector)?.focus({ preventScroll: true });
         d.body.scrollTop = top;
     };
 

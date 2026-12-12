@@ -1,3 +1,4 @@
+import { readAdminToken } from './admin-cookie.js';
 import { LOGIN_UI } from '../ui/login.js';
 import { rateLimitFixedWindow } from '../db/rate-limit.js';
 
@@ -27,16 +28,9 @@ function enforceAuthAbuse(env, ip, now) {
 export async function requireAuth(request, env, url) {
     const EXPECTED_TOKEN = env.ADMIN_TOKEN;
     if (!EXPECTED_TOKEN) return new Response("请在 Worker 变量中配置 ADMIN_TOKEN", { status: 500 });
-    function getCookie(req, name) {
-        const cookieString = req.headers.get("Cookie");
-        if (!cookieString) return null;
-        const match = cookieString.match(new RegExp('(^| )' + name + '=([^;]+)'));
-        if (match) return decodeURIComponent(match[2]);
-        return null;
-    }
     const isPanelOrApi = url.pathname === '/' || url.pathname.startsWith('/api/');
     if (isPanelOrApi) {
-        const providedToken = getCookie(request, 'admin_token');
+        const providedToken = readAdminToken(request.headers);
         if (providedToken !== EXPECTED_TOKEN) {
             // 鉴权失败 → D1 限流 + Fail2ban 自动封禁；超阈值/已封禁回 429。
             if (env.DB) {
@@ -48,6 +42,14 @@ export async function requireAuth(request, env, url) {
             }
             if (url.pathname === '/') return new Response(LOGIN_UI, { headers: { "Content-Type": "text/html;charset=UTF-8" } });
             else return new Response('Unauthorized', { status: 401 });
+        }
+        // 管理面板通过同源 fetch 写入。无浏览器来源信息的命令行工具仍按 Cookie 鉴权。
+        if (url.pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+            const origin = request.headers.get('Origin');
+            const site = request.headers.get('Sec-Fetch-Site');
+            if ((origin !== null && origin !== url.origin) || (site && site !== 'same-origin' && site !== 'none')) {
+                return new Response('Forbidden', { status: 403 });
+            }
         }
     }
     return null;

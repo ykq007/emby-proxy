@@ -44,7 +44,7 @@ wrangler secret put ADMIN_TOKEN
 
 | 变量 | 是否必填 | 启用能力 | 如何获取 |
 |---|---|---|---|
-| `ADMIN_TOKEN` | **是** | 保护管理面板和所有 `/api/*` 路由。未配置时 Worker 会拒绝所有管理请求。 | 自行生成一串足够长的随机字符串。 |
+| `ADMIN_TOKEN` | **是** | 保护管理面板和管理 API，不包括公开状态页和分享页。未配置时 Worker 会拒绝所有管理请求。 | 自行生成一串足够长的随机字符串。 |
 | `CF_API_TOKEN` | 否 | DNS 管理、Worker placement/部署设置，以及从 Cloudflare API 拉取流量/分析统计。 | 创建具备 **Zone: DNS (Edit)**、**Account: Workers Scripts (Edit)**、**Zone: Analytics (Read)** 权限的 Cloudflare API Token。 |
 | `CF_ACCOUNT_ID` | 否 | 配合 `CF_API_TOKEN` 调用账号级接口，例如 Worker placement。 | Cloudflare Dashboard 的账号或 zone overview 页面右侧栏。 |
 | `CF_ZONE_ID` | 否 | 配合 `CF_API_TOKEN` 管理指定域名的 DNS 记录。 | Cloudflare Dashboard 对应域名的 overview 页面。 |
@@ -73,7 +73,7 @@ wrangler secret put CF_WORKER_NAME
 给朋友开独立登录，无需共享节点的 Emby 密码（**配置 → 观看账号**）：
 
 - **每节点开关，默认关闭**：关闭的节点照常直通上游，完全不经过 viewer 逻辑。开启时会先用节点的 Emby 账号实际登录一次上游校验。
-- 在任意 Emby 客户端连接 `https://<worker>/<前缀>`，用你创建的用户名/密码登录。代理以节点的上游 Emby 账号登录上游（节点里的 Emby 用户名/密码，必填）。
+- 使用原生 Emby 客户端（不支持浏览器）连接 `https://<worker>/<前缀>`，用你创建的用户名/密码登录。代理以节点的上游 Emby 账号登录上游（节点里的 Emby 用户名/密码，必填）。
 - **独立观看状态**：已播放、续播进度、收藏、继续观看、下一集按 viewer 保存在 D1。写操作先写上游，成功后再写本地。
 - **并发配额**：每个节点有并发上限，每个 viewer 在每个节点有配额，配额之和不能超过上限（0 = 不限）。超限返回 429。停止播放、或 3 分钟无心跳时释放。
 - **隐藏首页媒体库**：可按 viewer 隐藏指定媒体库，搜索和继续观看不受影响。
@@ -82,11 +82,16 @@ wrangler secret put CF_WORKER_NAME
   - `IsUnplayed` 过滤和剧集未播数量仍来自共享的上游账号。
   - 请给节点配置**非管理员**上游账号。viewer 已被禁止删除媒体和修改用户，但该账号的其他权限仍然有效。
 
+## 播放与重试
+
+- 上传内容只转发一次。代理只对不带请求体的 `GET` 和 `HEAD` 请求尝试其他地址。写入超时后，请先核对结果再重试。观看账号的登录续期另算：上游返回 `401` 时，可重新登录并重试一次。
+- 代理向节点转发时保留范围和条件请求头。`../part.ts` 这类相对跳转按实际响应的节点地址解析。
+
 ## 架构
 
 - **Cloudflare Worker**：整个应用以单个 Worker (`src/index.js`) 运行，负责路由、反向代理与管理 API。
 - **D1（绑定名 `DB`）**：持久化节点/路由、DNS 记录、探针历史、媒体计数、鉴权限流等状态，schema 在运行时自动迁移。
-- **R2（绑定名 `POSTER_CACHE`）**：缓存 Emby 海报/图片响应以降低源站带宽；配合 30 天对象生命周期、仅图片且不超过 5MB 的保护规则，控制在免费额度内。
+- **R2（绑定名 `POSTER_CACHE`）**：仅缓存不超过 5 MiB 的完整公开图片。`GET` 请求不能带 Cookie，查询参数仅限常见的图片或版本参数。请求带有 Emby 凭证或节点自定义请求头，或源站已指定缓存策略（包括 `private`）时，不写入 R2。已有对象不会被清除。
 - **静态资源（`public/`）**：面板 CSS/JS 通过 `[assets]` 直接由 Cloudflare 边缘返回，命中缓存时不进入 Worker 逻辑。
 
 ## 定时任务
@@ -94,7 +99,7 @@ wrangler secret put CF_WORKER_NAME
 本 Worker 不配置 Cloudflare cron 触发器。如需定期探测节点或刷新媒体计数，可用外部服务（GitHub Actions、监控服务或自己的 cron 主机）调用以下端点：
 
 ```bash
-# 每约 1 分钟调用一次：作为节点探针的冗余 watchdog（数据仍新鲜时会自限流）
+# 约每分钟调用一次：只探测已到检查时间的节点
 curl "https://<your-worker>.workers.dev/api/_probe_now?key=<ADMIN_TOKEN>" \
   -H "Cookie: admin_token=<ADMIN_TOKEN>"
 
@@ -102,6 +107,10 @@ curl "https://<your-worker>.workers.dev/api/_probe_now?key=<ADMIN_TOKEN>" \
 curl "https://<your-worker>.workers.dev/api/_counts_now?key=<ADMIN_TOKEN>" \
   -H "Cookie: admin_token=<ADMIN_TOKEN>"
 ```
+
+请勿在日志中记录定时任务的完整 URL 或 Cookie。探测接口调用成功不代表所有节点在线。探测周期见 [DEPLOY.md](DEPLOY.md)。
+
+保号倒计时依据观察到的播放相关请求（包括播放前检查），不能证明用户实际播放，也不会发送 Telegram 提醒。
 
 ## 本地开发
 
@@ -133,7 +142,8 @@ npm run deploy:prod    # 使用你自己的 wrangler.prod.toml
 
 ## 安全提示
 
-- 为 `ADMIN_TOKEN` 使用足够长、足够随机的字符串。它是保护面板和所有 `/api/*` 路由的唯一凭证。
+- 为 `ADMIN_TOKEN` 使用足够长、足够随机的字符串。浏览器写入管理 API 时必须同源。代理转发到节点前会移除面板登录 Cookie。
+- 国家限制优先使用 Cloudflare 的 `request.cf.country`，仅在缺少该元数据时才读取 `CF-IPCountry`。
 - 鉴权失败会按 IP 做 D1 固定窗口限流，并对持续攻击触发 fail2ban 式自动封禁。
 - 代码混淆只用于加固已部署的 Worker 产物，不能替代强 `ADMIN_TOKEN`。
 

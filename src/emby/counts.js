@@ -83,23 +83,20 @@ function buildCountWrites(env, route, counts, now, scanEnd) {
     ];
 }
 
-// Refresh media counts opportunistically. Called by the daily cron and /api/_counts_now.
-// 用廉价 /ScheduledTasks 闸门跳过未变化的库；token 由用户名/密码登录获得（UA 取自日志）。
+// Explicit /api/_counts_now call. A skipped account is not a write failure;
+// let D1 errors reach the endpoint rather than acknowledging failed storage.
 export async function maybeFetchMediaCounts(env, routes, now) {
-    try {
-        const writes = [];
-        for (const r of routes) {
-            // 所有节点默认都尝试拉取媒体计数；无日志 UA 或无凭据的节点会在内部自然跳过。
-            const res = await resolveCountsForRoute(env, r, now, { scanGate: true });
-            if (res && res.counts) {
-                const scanEnd = res.scanEnd > 0 ? res.scanEnd : 0;
-                writes.push(...buildCountWrites(env, r, res.counts, now, scanEnd));
-            }
+    const writes = [];
+    let updated = 0;
+    for (const r of routes) {
+        const res = await resolveCountsForRoute(env, r, now, { scanGate: true });
+        if (res && res.counts) {
+            writes.push(...buildCountWrites(env, r, res.counts, now, res.scanEnd || 0));
+            updated++;
         }
-        if (writes.length) await dbBatch(env, writes);
-    } catch (e) {
-        console.log('maybeFetchMediaCounts error:', e.message);
     }
+    if (writes.length) await dbBatch(env, writes);
+    return updated;
 }
 
 // 后台批量刷新指定前缀的实时计数（供管理端状态面板按需调用）。

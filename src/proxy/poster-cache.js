@@ -35,15 +35,35 @@ export function r2PutImage(env, key, response, ctx) {
     if (!/^image\//i.test(ct)) return;
     const declaredLen = parseInt(response.headers.get('content-length') || '0', 10);
     if (declaredLen > MAX_OBJECT_BYTES) return; // 声明体积已超上限：直接跳过
-    let clone;
-    try { clone = response.clone(); } catch (e) { return; }
+    if (!response.body) return;
+    let reader;
+    try { reader = response.clone().body.getReader(); } catch { return; }
     ctx.waitUntil((async () => {
         try {
-            const buf = await clone.arrayBuffer();
-            if (buf.byteLength === 0 || buf.byteLength > MAX_OBJECT_BYTES) return; // 实际体积兜底
-            await env.POSTER_CACHE.put(key, buf, {
+            // 未知长度或声明不准时也逐块检查，不能先把整张图读到内存再判断大小。
+            let buf = new Uint8Array(0), size = 0;
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                const end = size + value.byteLength;
+                if (end > MAX_OBJECT_BYTES) {
+                    // 只取消缓存分支；等待 tee 的取消可能会卡到客户端读完为止。
+                    reader.cancel().catch(() => {});
+                    return;
+                }
+                if (end > buf.length) {
+                    const next = new Uint8Array(Math.min(MAX_OBJECT_BYTES, Math.max(end, buf.length * 2)));
+                    next.set(buf);
+                    buf = next;
+                }
+                buf.set(value, size);
+                size = end;
+            }
+            if (!size) return;
+            await env.POSTER_CACHE.put(key, buf.subarray(0, size), {
                 httpMetadata: { contentType: ct, cacheControl: 'public, max-age=86400' },
             });
-        } catch (e) { /* 写入失败不影响主响应 */ }
+        } catch { /* 写入失败不影响主响应 */ }
+        finally { reader.releaseLock(); }
     })());
 }

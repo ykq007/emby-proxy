@@ -21,7 +21,7 @@ The set of domains that operators may use for manual redirect behavior.
 _Avoid_: Redirect whitelist, domain list
 
 **Node probe**:
-A health check against an Emby node that records availability and latency for monitoring and alerting.
+A health check against an Emby node that records availability and latency. An external scheduler triggers checks. A successful probe run is not an online verdict for every node.
 _Avoid_: Ping, health ping
 
 **Status card**:
@@ -72,6 +72,10 @@ _Avoid_: Allowance, seat, slot count
 One viewer stream on one device counted against the viewer quota and node concurrency limit; taken at PlaybackInfo, released on stop or after 3 minutes without a heartbeat.
 _Avoid_: Session, lease, stream count
 
+**Keepalive signal**:
+A timestamp for a playback-related request, including a precheck. It drives a countdown, not a reminder service or proof of playback.
+_Avoid_: Verified playback, notification
+
 **Node forward**:
-The one path every request to an Emby node takes (`forwardToNode` in `src/proxy/forward.js`): failover across the node's addresses, scheme fallback, 403 header cascade, timeout, and rewriting of redirects and node URLs in responses so clients stay on the proxy.
+The HTTP forwarding path (`forwardToNode` in `src/proxy/forward.js`). Only bodyless `GET` and `HEAD` requests can fail over. The viewer gate separately handles a single retry after an upstream `401`. Range and conditional requests keep their selection headers.
 _Avoid_: Upstream fetch, transport, node client

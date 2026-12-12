@@ -6,38 +6,38 @@
     <title>Emby Proxy</title>
     <script>(function(){var p='auto';try{p=localStorage.getItem('emby_theme')||'auto'}catch(e){}var l=p==='light'||(p!=='dark'&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.dataset.theme=l?'light':'dark'})()</script>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23e5a440'/%3E%3Cpath d='M6 15h3l2-6 2 8 2-4h3' fill='none' stroke='%23141619' stroke-width='2' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="/static/console.e23666f38a.css">
+    <link rel="stylesheet" href="/static/console.02991d22ba.css">
     <script defer src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js" integrity="sha384-HZZ/fukV+9G8gwTNjN7zQDG0Sp7MsZy5DDN6VfY3Be7V9dvQpEpR2jF2HlyFUUjU" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-    <script defer src="/static/console.6baa002bf7.js"></script>
+    <script defer src="/static/console.035a0cb85b.js"></script>
 </head>
 <body>
-    <a class="skip" href="#page">跳到内容</a>
+    <a class="skip" href="#page" data-action="skip">跳到内容</a>
     <div class="shell">
         <aside class="side">
             <div class="brand"><i aria-hidden="true"></i>Emby Proxy</div>
             <nav aria-label="主导航">
             <div class="nav-group">监控</div>
-            <a href="#overview" data-nav="overview">看板</a>
-            <a href="#stats" data-nav="stats">统计</a>
+            <a href="#overview" data-nav="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>看板</a>
+            <a href="#stats" data-nav="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h17M9 15v-3m5 3V5m5 10V9"/></svg>统计</a>
             <div class="nav-group">网络</div>
-            <a href="#speed" data-nav="speed">测速 & DNS</a>
-            <a href="#cdn" data-nav="cdn">优选 CDN</a>
-            <a href="#redirect" data-nav="redirect">重定向白名单</a>
+            <a href="#speed" data-nav="speed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a9 9 0 1 1 16 0H4Zm8-3 4-6"/></svg>测速 & DNS</a>
+            <a href="#cdn" data-nav="cdn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z"/></svg>优选 CDN</a>
+            <a href="#redirect" data-nav="redirect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6v10a3 3 0 0 0 3 3h5M5 14l9-9h5m-5 5 5-5-5-3"/></svg>重定向白名单</a>
             <div class="nav-group">配置</div>
-            <a href="#nodes" data-nav="nodes">部署节点</a>
-            <a href="#global" data-nav="global">全局设置</a>
-            <a href="#viewers" data-nav="viewers">观看账号</a>
-            <a href="#tools" data-nav="tools">工具箱</a>
-            <a href="#danger" data-nav="danger" class="danger">危险区</a>
+            <a href="#nodes" data-nav="nodes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h1M7 17h1"/></svg>部署节点</a>
+            <a href="#global" data-nav="global"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h10m5 0h3M7 5h5v4H7zM13 15h5v4h-5z"/></svg>全局设置</a>
+            <a href="#viewers" data-nav="viewers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20v-1a6 6 0 0 1 12 0v1M5 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0ZM16 4a3 3 0 0 1 0 6m1 3a6 6 0 0 1 4 6v1"/></svg>观看账号</a>
+            <a href="#tools" data-nav="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v12H3zM8 8V4h8v4M3 13h18M10 13v2h4v-2"/></svg>工具箱</a>
+            <a href="#danger" data-nav="danger" class="danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3Zm0 6v4m0 3v.2"/></svg>危险区</a>
             </nav>
             <div class="side-foot num">v2.5.1</div>
         </aside>
         <div class="main">
             <header class="top">
-                <span class="crumb"><span id="crumbGroup"></span><span class="crumb-sep"> / </span><b id="crumbPage"></b></span>
+                <div class="crumb"><span id="crumbGroup"></span><span class="crumb-sep"> / </span><h1 id="crumbPage"></h1></div>
                 <a class="status-line st" id="statusLine" href="#overview" hidden><i aria-hidden="true"></i><span></span></a>
                 <span class="grow"></span>
-                <button type="button" class="kbd-btn" data-action="palette" aria-label="打开命令面板">⌘K</button>
+                <button type="button" class="kbd-btn" data-action="palette" aria-label="打开命令面板 ⌘K" aria-keyshortcuts="Meta+K Control+K">⌘K</button>
                 <button type="button" class="icon-btn" data-action="theme" aria-label="切换主题">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
                 </button>
@@ -45,14 +45,14 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg>
                 </button>
             </header>
-            <main id="page" tabindex="-1"></main>
+            <main id="page" tabindex="-1" aria-labelledby="crumbPage"></main>
         </div>
     </div>
     <nav class="tabbar" aria-label="底部导航">
-        <a href="#overview" data-nav="overview">看板</a>
-        <a href="#stats" data-nav="stats">统计</a>
-        <a href="#speed" data-nav="speed">网络</a>
-        <button type="button" data-action="more" data-nav="more">更多</button>
+        <a href="#overview" data-nav="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>看板</a>
+        <a href="#stats" data-nav="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h17M9 15v-3m5 3V5m5 10V9"/></svg>统计</a>
+        <a href="#speed" data-nav="speed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a9 9 0 1 1 16 0H4Zm8-3 4-6"/></svg>网络</a>
+        <button type="button" data-action="more" data-nav="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/></svg>更多</button>
     </nav>
     <div id="toasts" class="toasts"></div>
 </body>

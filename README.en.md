@@ -44,7 +44,7 @@ wrangler secret put ADMIN_TOKEN
 
 | Variable | Required | Enables | How to get it |
 |---|---|---|---|
-| `ADMIN_TOKEN` | **Yes** | Gates the admin panel and every `/api/*` route. Without it the worker refuses all admin requests. | Pick a long, random string yourself. |
+| `ADMIN_TOKEN` | **Yes** | Protects the panel and admin APIs, not public status or share pages. Without it the worker refuses all admin requests. | Pick a long, random string yourself. |
 | `CF_API_TOKEN` | No | DNS management, Worker placement/deploy settings, and traffic/analytics stats pulled from the Cloudflare API. | Create a Cloudflare API token with **Zone: DNS (Edit)**, **Account: Workers Scripts (Edit)**, and **Zone: Analytics (Read)** scopes. |
 | `CF_ACCOUNT_ID` | No | Required alongside `CF_API_TOKEN` for account-scoped calls (Worker placement, etc.). | Cloudflare dashboard → right sidebar of any zone/account overview page. |
 | `CF_ZONE_ID` | No | Required alongside `CF_API_TOKEN` for DNS record management on your domain. | Cloudflare dashboard → your domain's overview page. |
@@ -73,7 +73,7 @@ wrangler secret put CF_WORKER_NAME
 Give friends their own login on a node without sharing the node's Emby password (**Config → Viewer accounts**):
 
 - **Per-node switch, off by default.** A node that is switched off proxies exactly as before and skips all viewer code. Switching it on first checks that the proxy can log in upstream with the node's Emby account.
-- A viewer logs in from any Emby client at `https://<worker>/<alias>` with the username and password you created. The proxy signs in to upstream as the node's Emby account (the Emby username/password set on the node), so that field is required.
+- A viewer logs in from a native Emby app (not a browser) at `https://<worker>/<alias>` with the username and password you created. The proxy signs in to upstream as the node's Emby account (the Emby username/password set on the node), so that field is required.
 - **Own watch state.** Played marks, resume positions, favorites, Continue Watching and Next Up are kept per viewer in D1. Writes go to upstream first and are saved locally only if upstream succeeds.
 - **Concurrent streams.** Each node has a cap, and each viewer gets a quota on each node. Quotas on a node can't add up to more than its cap (0 means unlimited). Going over returns 429. A slot is freed on stop, or after 3 minutes without a playback heartbeat.
 - **Library hiding.** Hide chosen libraries from a viewer's home screen. Search and Continue Watching are not affected.
@@ -82,11 +82,16 @@ Give friends their own login on a node without sharing the node's Emby password 
   - The `IsUnplayed` filter and series unplayed counts still come from the shared upstream account.
   - Use a **non-admin** upstream account. Viewers are blocked from deleting items and editing users, but the account's other rights still apply.
 
+## Playback and retries
+
+- The proxy streams uploads once. Only bodyless `GET` and `HEAD` requests can retry across addresses. If a write times out, check the result before trying again. Separately, a viewer session can sign in again and retry once after an upstream `401`.
+- The proxy preserves range and conditional headers when forwarding to a node. Relative redirects such as `../part.ts` resolve against the address that answered.
+
 ## Architecture
 
 - **Cloudflare Worker** — the whole app (routing, proxying, admin API) runs as a single Worker (`src/index.js`).
 - **D1 (binding `DB`)** — persistent state: routes/nodes, DNS records, probe history, media counts, and auth rate-limiting. Schema self-migrates at runtime.
-- **R2 (binding `POSTER_CACHE`)** — caches Emby poster/image responses to cut origin bandwidth, bounded by a 30-day object lifecycle and an image-only/≤5MB guard so it stays within the free tier.
+- **R2 (binding `POSTER_CACHE`)** — stores complete public images up to 5 MiB each. Only cookie-free `GET` requests with no parameters or standard image and version parameters qualify. Emby credentials, custom node headers or any explicit origin cache policy (including `private`) prevent new R2 writes. Existing objects are not purged.
 - **Static assets (`public/`)** — the panel's CSS/JS are served directly from Cloudflare's edge via `[assets]`, bypassing the Worker on a cache hit.
 
 ## Scheduled work
@@ -94,7 +99,7 @@ Give friends their own login on a node without sharing the node's Emby password 
 This Worker has no Cloudflare cron triggers. To probe nodes or refresh media counts on a schedule, call these endpoints from an external service (GitHub Actions, an uptime service, or your own cron box):
 
 ```bash
-# every ~1 minute — redundant watchdog for node probing (self-throttles if data is still fresh)
+# About once a minute: probe only nodes due for a check
 curl "https://<your-worker>.workers.dev/api/_probe_now?key=<ADMIN_TOKEN>" \
   -H "Cookie: admin_token=<ADMIN_TOKEN>"
 
@@ -102,6 +107,10 @@ curl "https://<your-worker>.workers.dev/api/_probe_now?key=<ADMIN_TOKEN>" \
 curl "https://<your-worker>.workers.dev/api/_counts_now?key=<ADMIN_TOKEN>" \
   -H "Cookie: admin_token=<ADMIN_TOKEN>"
 ```
+
+Keep the scheduler URLs and cookies out of logs. A successful probe call does not mean every node is online. See [DEPLOY.md](DEPLOY.md) for probe timing.
+
+The keepalive countdown uses observed playback-related requests, including prechecks. It does not prove playback or send Telegram reminders.
 
 ## Local development
 
@@ -133,7 +142,8 @@ Both commands build the Worker and obfuscate the shipped JavaScript (`dist/worke
 
 ## Security notes
 
-- Choose a long, random `ADMIN_TOKEN` — it's the only credential guarding the panel and every `/api/*` route.
+- Choose a long, random `ADMIN_TOKEN`. Browser writes to admin APIs must come from the same origin. The proxy removes the console cookie before forwarding to a node.
+- Country rules prefer Cloudflare's `request.cf.country` and fall back to `CF-IPCountry` only when that metadata is absent.
 - Failed-auth attempts are rate-limited per IP (D1-backed fixed window), with a fail2ban-style automatic ban for sustained abuse.
 - Obfuscation hardens the deployed Worker artifact only; it is not a substitute for a strong `ADMIN_TOKEN`.
 

@@ -51,6 +51,11 @@ function morePages() {
 }
 
 on(document, {
+    skip: (_el, event) => {
+        event.preventDefault(); // #page is a focus target, not a route.
+        document.getElementById('page').focus({ preventScroll: true });
+        scrollTo(0, 0);
+    },
     theme: () => toast('主题：' + cycleTheme()),
     palette: openPalette,
     logout,

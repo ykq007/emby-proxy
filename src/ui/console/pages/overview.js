@@ -7,6 +7,7 @@ import {
     MODES, STATUS, ago, healthStats, healthVerdict, lastPlayTime, moveBefore, nodeStatus,
     pingView, probeBars, rttTone, sortNodes,
 } from './overview-model.js';
+import { inView, visibleSelection } from './overview-list.js';
 import { openDetail, probesHtml, sparkHtml } from './overview-panel.js';
 
 const MASK_KEY = 'emby_mask_prefix';
@@ -21,7 +22,7 @@ export function mount(root, page) {
     const s = {
         routes: [], cards: new Map(), auth: new Map(), trends: null, pings: new Map(),
         traffic: null, rtt: null, edge: null, loadedAt: 0, error: null,
-        query: '', mask: readMask(), selected: new Set(),
+        query: '', filter: 'all', probeError: false, probedAt: 0, authError: false, mask: readMask(), selected: new Set(),
     };
     let panel = null;
 
@@ -33,33 +34,51 @@ export function mount(root, page) {
             auth: s.auth.get(route.prefix) || null,
             trend: s.trends?.get(route.prefix) || null,
             ping: s.pings.get(route.prefix),
-            status: nodeStatus(route, card),
+            status: s.probeError && route.monitor_enabled !== 0 ? 'unknown' : nodeStatus(route, card),
+            authError: s.authError,
         };
     };
     const nodes = () => s.routes.map(nodeOf);
+    const visible = () => inView(sortNodes(nodes()), s.query, s.filter);
     const find = prefix => { const r = s.routes.find(x => x.prefix === prefix); return r && nodeOf(r); };
 
     render(root, html`
-        <div class="readout ov-readout" aria-live="polite"></div>
-        <div class="toolbar">
+        <div class="readout ov-readout" hidden></div>
+        <div class="ov-notice" hidden>
+            <span role="status">探测数据读取失败，受监控的节点状态未知。</span>
+            <button type="button" class="btn" data-action="refreshProbes">重试</button>
+        </div>
+        <div class="toolbar ov-toolbar" hidden>
             <input type="search" class="ov-search" data-input="search" aria-label="筛选节点" autocomplete="off"
                 placeholder="${matchMedia('(min-width: 761px)').matches ? '筛选节点   /' : '筛选节点'}">
+            <select data-change="filter" aria-label="按状态筛选">
+                <option value="all">全部状态</option>
+                <option value="down">离线</option>
+                <option value="pending">待核实</option>
+                <option value="online">在线</option>
+                <option value="off">未监控</option>
+            </select>
             <label class="ov-mask"><input type="checkbox" class="switch" data-change="mask" ${s.mask ? 'checked' : ''}>前缀打码</label>
             <span class="grow"></span>
-            <span class="faint ov-updated"></span>
             <button type="button" class="btn" data-action="pingAll">全局测速</button>
             <a class="btn pri" href="#nodes">添加节点</a>
         </div>
         <div class="toolbar ov-batch" hidden>
-            <label class="ov-all"><input type="checkbox" data-change="all" aria-label="全选节点"><span class="num"></span></label>
+            <label class="ov-all"><input type="checkbox" data-change="all" aria-label="全选当前结果"><span class="num"></span></label>
             <select name="batchMode" aria-label="批量应用的反代模式">
                 ${Object.entries(MODES).map(([k, m]) => html`<option value="${k}">${m.name}（${m.hint}）</option>`)}
             </select>
             <button type="button" class="btn pri" data-action="applyMode">应用到选中节点</button>
             <button type="button" class="btn" data-action="clearSel">取消选择</button>
         </div>
-        <div class="tbl-wrap">
-            <table class="tbl ov-tbl">
+        <div class="ov-caption" hidden>
+            <h2>节点 <span class="num muted ov-count"></span></h2>
+            <span class="grow"></span>
+            <span class="muted ov-updated"></span>
+            <button type="button" class="ov-refresh" data-action="reload">刷新</button>
+        </div>
+        <div class="tbl-wrap" hidden>
+            <table class="tbl ov-tbl" aria-label="节点状态及今日用量">
                 <thead><tr>
                     <th class="c-cb" aria-label="选择"></th>
                     <th class="c-grip" aria-label="拖拽排序"></th>
@@ -74,44 +93,60 @@ export function mount(root, page) {
     const $ = sel => root.querySelector(sel);
     const tbody = $('tbody');
 
+    let statuses = '';
     function drawReadout() {
-        const st = healthStats(nodes());
+        const current = nodes();
+        const next = current.map(n => n.status).join(',');
+        // A tab left open can cross the freshness boundary without another request.
+        if (statuses && next !== statuses) {
+            drawRows();
+            panel?.refresh();
+        }
+        statuses = next;
+        const st = healthStats(current);
+        const ready = s.loadedAt && !s.error && s.routes.length;
+        $('.readout').hidden = !ready;
+        const unavailable = s.probeError && st.monitored > 0;
+        $('.ov-notice').hidden = !ready || !unavailable;
+        if (!ready) {
+            setStatusLine(s.error ? '节点读取失败' : s.loadedAt ? '暂无节点' : '正在读取', s.error ? 'err' : 'off');
+            return;
+        }
+        const verdict = unavailable ? { text: '状态未知', level: 'warn' } : healthVerdict(st);
+        setStatusLine(verdict.text, verdict.level);
+        const pending = unavailable ? st.monitored : st.wait + st.stale;
         const traffic = s.traffic == null ? '…' : s.traffic;
         const edge = s.edge ? (s.edge.entryColo + (s.edge.egressColo && s.edge.egressColo !== s.edge.entryColo ? '→' + s.edge.egressColo : '')) : '';
         render($('.readout'), html`
-            <div><div class="l">节点在线</div><div class="v num">${s.loadedAt ? (st.monitored ? html`${st.online}<small>/ ${st.monitored}</small>` : html`—<small>未开监控</small>`) : '…'}</div></div>
-            <div><div class="l">离线</div><div class="v num ${st.down.length ? 'err' : ''}" title="${st.down.join('、')}">${s.loadedAt ? st.down.length : '…'}<small>${st.down.join(' ')}</small></div></div>
+            <div><div class="l">在线 / 监控中</div><div class="v num">${s.probeError || !st.monitored ? '—' : html`${st.online}<small>/ ${st.monitored}</small>`}</div></div>
+            <div><div class="l">离线</div><div class="v num ${st.down.length ? 'err' : ''}">${s.probeError || !st.monitored ? '—' : st.down.length}</div></div>
+            <div title="待探测、探测过期或状态未知"><div class="l">待核实</div><div class="v num ${pending ? 'warn' : ''}">${pending}</div></div>
             <div><div class="l">边缘延迟</div><div class="v num" title="${s.edge ? `访客入口 ${s.edge.entryCountry} ${s.edge.entryCity || ''} (${s.edge.entryColo}) · Worker 落地 ${s.edge.egressColo}` : '你到 Cloudflare 边缘'}">${
-                s.rtt == null ? '…' : s.rtt === 'err' ? html`<span class="st err">断连</span>` : html`<span class="st ${rttTone(s.rtt)}">${s.rtt}</span><small>ms${edge ? ' · ' + edge : ''}</small>`}</div></div>
+                s.rtt == null ? '…' : s.rtt === 'err' ? html`<span class="st err">断连</span>` : html`<span class="st ${rttTone(s.rtt)}">${s.rtt}</span><small>ms<span class="ov-edge">${edge ? ' · ' + edge : ''}</span></small>`}</div></div>
             <div><div class="l">今日流量</div><div class="v num">${/\d/.test(traffic) ? traffic : html`<small class="ov-na">${traffic}</small>`}</div></div>
             <div><div class="l">今日播放</div><div class="v num">${s.loadedAt ? s.routes.reduce((n, r) => n + (r.todayReqs | 0), 0) : '…'}</div></div>`);
-        if (s.loadedAt) {
-            const v = healthVerdict(st);
-            setStatusLine(v.text, v.level);
-        }
     }
 
     function drawUpdated() {
         const el = $('.ov-updated');
-        if (!s.loadedAt) return;
-        el.textContent = '更新于 ' + ago(s.loadedAt);
-        el.classList.toggle('ov-stale', Date.now() - s.loadedAt >= 300e3);
+        const ts = s.probedAt;
+        el.textContent = ts ? '状态更新于 ' + ago(ts) : '';
+        el.classList.toggle('ov-stale', !ts || Date.now() - ts >= 300e3);
     }
 
     const pingCell = n => {
         const p = pingView(n.ping);
-        return html`<button type="button" class="ov-ping st ${p.cls}" data-action="ping" title="点击重新测速">${p.text}</button>`;
+        return html`<button type="button" class="ov-ping st ${p.cls}" data-action="ping" aria-label="${p.text}，重新测速：${n.route.remark || '未命名媒体库'}" title="点击重新测速">${p.text}</button>`;
     };
 
     function rowHtml(n) {
         const r = n.route;
-        const st = STATUS[n.status];
+        const st = STATUS[n.status] || { cls: 'warn', label: '状态未知' };
         const played = lastPlayTime(r.last_play);
         return html`<tr class="clickable" data-action="open" data-prefix="${r.prefix}">
-            <td class="c-cb"><label class="ov-cb" data-action="noop"><input type="checkbox" data-change="pick" ${s.selected.has(r.prefix) ? 'checked' : ''} aria-label="选择 ${r.remark || r.prefix}"></label></td>
+            <td class="c-cb"><label class="ov-cb" data-action="noop"><input type="checkbox" data-change="pick" ${s.selected.has(r.prefix) ? 'checked' : ''} aria-label="选择 ${r.remark || '未命名媒体库'}"></label></td>
             <td class="c-grip"><span class="grip" title="拖拽排序" aria-hidden="true">⠿</span></td>
-            <td class="c-nm"><button type="button" class="ov-name" data-action="open">${r.remark || '未命名媒体库'}</button><span class="num faint ov-pfx">${shown(r.prefix)}</span>${
-                st.cls !== 'ok' ? html`<span class="st ${st.cls} ov-mst"><i></i>${st.label}</span>` : ''}</td>
+            <td class="c-nm"><button type="button" class="ov-name" data-action="open" title="${r.remark || '未命名媒体库'}"><span>${r.remark || '未命名媒体库'}</span><span class="num faint ov-pfx">${shown(r.prefix)}</span></button><span class="st ${st.cls} ov-mst"><i></i>${st.label}</span></td>
             <td class="c-st"><span class="st ${st.cls}"><i></i>${st.label}</span></td>
             <td class="c-rtt r num" data-ping="${r.prefix}">${pingCell(n)}</td>
             <td class="c-pr">${n.card ? probesHtml(probeBars(n.card.history)) : html`<span class="faint">—</span>`}</td>
@@ -124,37 +159,49 @@ export function mount(root, page) {
     }
 
     function drawRows() {
-        const q = s.query.toLowerCase();
-        const all = sortNodes(nodes());
-        const list = q ? all.filter(n => [n.route.remark, n.route.prefix, n.route.group_name].join(' ').toLowerCase().includes(q)) : all;
+        const ready = s.loadedAt && !s.error && s.routes.length;
+        const list = ready ? visible() : [];
+        s.selected = visibleSelection(s.selected, list);
+        $('.ov-toolbar').hidden = $('.ov-caption').hidden = !ready;
+        $('.ov-count').textContent = list.length === s.routes.length ? list.length : list.length + ' / ' + s.routes.length;
+        $('.tbl-wrap').hidden = !list.length;
         $('.ov-tbl').classList.toggle('no-trend', !s.trends);
+        $('.ov-tbl').classList.toggle('masked', s.mask);
+        const focus = document.activeElement;
+        const row = tbody.contains(focus) && focus.closest('tr');
         render(tbody, list.map(rowHtml));
+        if (row) {
+            const target = focus.matches('input') ? 'input' : focus.matches('.ov-name') ? '.ov-name' : '.ov-ping';
+            tbody.querySelector(`tr[data-prefix="${CSS.escape(row.dataset.prefix)}"] ${target}`)?.focus({ preventScroll: true });
+        }
         const foot = $('.ov-foot');
-        if (s.error) render(foot, html`<div class="empty err" role="alert"><b>读取节点列表失败</b><span>${s.error}</span><button type="button" class="btn" data-action="reload">重试</button></div>`);
-        else if (!s.loadedAt) render(foot, html`<div class="empty">读取中…</div>`);
-        else if (!all.length) render(foot, html`<div class="empty"><b>还没有反代节点</b><a class="btn pri" href="#nodes">添加节点</a></div>`);
-        else if (!list.length) render(foot, html`<div class="empty"><span>没有匹配「${s.query}」的节点</span><button type="button" class="btn" data-action="clearSearch">清除搜索</button></div>`);
+        if (s.error) render(foot, html`<div class="empty err" role="alert"><b>读取节点列表失败</b><span>暂时无法获取节点。请检查连接后重试。</span><button type="button" class="btn" data-action="reload">重试</button></div>`);
+        else if (!s.loadedAt) render(foot, html`<div class="empty" role="status">正在读取节点…</div>`);
+        else if (!s.routes.length) render(foot, html`<div class="empty"><b>还没有反代节点</b><span>添加第一个节点后，可在这里查看探测结果和今日用量。</span><a class="btn pri" href="#nodes">添加节点</a></div>`);
+        else if (!list.length) render(foot, html`<div class="empty"><b>没有匹配的节点</b><button type="button" class="btn" data-action="clearSearch">清除筛选</button></div>`);
         else render(foot, '');
+        drawBatch();
     }
 
     function drawBatch() {
         const n = s.selected.size;
         $('.ov-batch').hidden = n === 0;
-        $('.ov-all span').textContent = `已选 ${n} / ${s.routes.length}`;
+        const count = tbody.rows.length;
+        $('.ov-all span').textContent = `已选 ${n} / ${count}`;
         const all = $('.ov-all input');
-        all.checked = n > 0 && n === s.routes.length;
-        all.indeterminate = n > 0 && n < s.routes.length;
+        all.checked = n > 0 && n === count;
+        all.indeterminate = n > 0 && n < count;
     }
 
     function draw() {
         if (signal.aborted) return;
+        statuses = '';
         drawReadout();
         drawRows();
-        drawBatch();
         drawUpdated();
         panel?.refresh();
         setCommands('overview', s.routes.map(r => ({
-            label: r.remark || r.prefix,
+            label: r.remark || '未命名媒体库',
             hint: s.mask ? '节点' : '节点 /' + r.prefix,
             run: () => openFromPalette ? openFromPalette(r.prefix) : (location.hash = pageHash('overview', r.prefix)),
         })));
@@ -165,8 +212,10 @@ export function mount(root, page) {
             api('/api/routes', { signal }),
             api('/api/status/auth-state', { signal }).catch(() => null),
         ]);
-        s.routes = Array.isArray(routes) ? routes : [];
-        s.auth = new Map((auth?.items || []).map(a => [a.prefix, a]));
+        if (!Array.isArray(routes)) throw new Error('节点数据格式异常');
+        s.routes = routes;
+        s.authError = !Array.isArray(auth?.items);
+        s.auth = new Map((s.authError ? [] : auth.items).map(a => [a.prefix, a]));
         const known = new Set(s.routes.map(r => r.prefix));
         s.selected.forEach(p => { if (!known.has(p)) s.selected.delete(p); });
     }
@@ -175,14 +224,18 @@ export function mount(root, page) {
     // probe view is needed, not for a config refresh.
     async function loadProbes() {
         const p = await api('/api/status/probes', { signal }).catch(() => null);
-        s.cards = new Map((p?.cards || []).map(c => [c.prefix, c]));
+        s.probeError = !Array.isArray(p?.cards);
+        s.cards = new Map((s.probeError ? [] : p.cards).map(c => [c.prefix, c]));
+        s.probedAt = s.probeError ? 0 : Date.now();
     }
 
     async function load(parts = [loadRoutes, loadProbes]) {
         try {
             await Promise.all(parts.map(f => f()));
-            s.error = null;
-            s.loadedAt = Date.now();
+            if (parts.includes(loadRoutes)) {
+                s.error = null;
+                s.loadedAt = Date.now();
+            }
         } catch (err) {
             if (signal.aborted) return;
             s.error = err.message;
@@ -209,8 +262,12 @@ export function mount(root, page) {
     function drawPing(prefix) {
         const cell = tbody.querySelector(`[data-ping="${CSS.escape(prefix)}"]`);
         const n = find(prefix);
-        if (cell && n) render(cell, pingCell(n));
-        panel?.refresh();
+        if (cell && n) {
+            const focused = cell.contains(document.activeElement);
+            render(cell, pingCell(n));
+            if (focused) cell.firstElementChild.focus({ preventScroll: true });
+        }
+        if (panel?.prefix === prefix) panel.refresh();
     }
 
     function pingAll(stagger) {
@@ -280,6 +337,19 @@ export function mount(root, page) {
         load([loadRoutes]);
     }
 
+    async function refresh(el, parts) {
+        if (el.getAttribute('aria-disabled') === 'true') return;
+        el.setAttribute('aria-disabled', 'true');
+        el.textContent = '读取中';
+        await load(parts);
+        if (signal.aborted) return;
+        el.removeAttribute('aria-disabled');
+        el.textContent = el.matches('.ov-refresh') ? '刷新' : '重试';
+        if (document.activeElement === document.body || document.activeElement === el) {
+            root.querySelector('.ov-foot button, .ov-foot a, .ov-notice:not([hidden]) button, .ov-caption:not([hidden]) button')?.focus();
+        }
+    }
+
     const offClick = on(root, {
         open: el => openPanelFor(el.closest('tr').dataset.prefix),
         ping: el => ping(el.closest('tr').dataset.prefix),
@@ -289,12 +359,19 @@ export function mount(root, page) {
             toast('正在对所有节点测速');
             pingAll(200);
         },
-        reload: () => load(),
-        clearSearch: () => { $('.ov-search').value = ''; s.query = ''; drawRows(); $('.ov-search').focus(); },
-        clearSel: () => { s.selected.clear(); drawRows(); drawBatch(); },
+        reload: el => refresh(el, [loadRoutes, loadProbes]),
+        refreshProbes: el => refresh(el, [loadProbes]),
+        clearSearch: () => {
+            $('.ov-search').value = s.query = '';
+            $('[data-change="filter"]').value = s.filter = 'all';
+            drawRows();
+            $('.ov-search').focus();
+        },
+        clearSel: () => { s.selected.clear(); drawRows(); $('.ov-search').focus(); },
         applyMode,
     });
     const offChange = on(root, {
+        filter: el => { s.filter = el.value; drawRows(); },
         mask: el => {
             s.mask = el.checked;
             try { localStorage.setItem(MASK_KEY, s.mask ? '1' : '0'); } catch { /* private mode */ }
@@ -306,9 +383,8 @@ export function mount(root, page) {
             drawBatch();
         },
         all: el => {
-            s.selected = new Set(el.checked ? s.routes.map(r => r.prefix) : []);
+            s.selected = new Set(el.checked ? visible().map(n => n.route.prefix) : []);
             drawRows();
-            drawBatch();
         },
     }, 'change');
     const offInput = on(root, { search: el => { s.query = el.value.trim(); drawRows(); } }, 'input');
@@ -317,7 +393,7 @@ export function mount(root, page) {
         if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
         if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
         e.preventDefault();
-        $('.ov-search').focus();
+        if (!$('.ov-toolbar').hidden) $('.ov-search').focus();
     };
     addEventListener('keydown', onKey);
     document.addEventListener('visibilitychange', onVisibility);
@@ -352,6 +428,7 @@ export function mount(root, page) {
         offClick(); offChange(); offInput();
         sortable?.destroy();
         panel?.close();
+        setStatusLine('');
         openFromPalette = null;
     };
 }

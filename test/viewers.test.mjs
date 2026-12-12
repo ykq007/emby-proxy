@@ -89,7 +89,7 @@ async function admin(method, path, body) {
 }
 
 // 真实客户端一个令牌对应一台设备：不指定 device 时沿用该令牌登录时的设备。
-async function call(path, { method = 'GET', token, body, device, country, ua = 'TestClient' } = {}) {
+async function call(path, { method = 'GET', token, body, device, country, edgeCountry, ua = 'TestClient' } = {}) {
     device = device || tokenDevice.get(token) || 'dev1';
     const headers = { 'User-Agent': ua, 'X-Emby-Authorization': `MediaBrowser Client="T", Device="D", DeviceId="${device}", Version="1"` };
     if (country) headers['cf-ipcountry'] = country;
@@ -98,6 +98,7 @@ async function call(path, { method = 'GET', token, body, device, country, ua = '
     const pending = [];
     const ctx = { waitUntil(p) { pending.push(p); } };
     const req = new Request(`${ORIGIN}/node1${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    if (edgeCountry) req.cf = { country: edgeCountry };
     const r = await proxyRequest(req, env, ctx, new URL(req.url));
     await Promise.all(pending);
     return r;
@@ -371,6 +372,19 @@ test('Continue Watching still works behind a country allowlist (proxy-built requ
     assert.deepEqual(resume.Items.map(i => i.Id), ['m1']);
     const row = env.DB.db.prepare(`SELECT item_type FROM watch_state WHERE viewer_id = ? AND item_id = 'm1'`).get(a.id);
     assert.ok(row.item_type, 'item metadata fetched through the gate');
+});
+
+test('viewer playback and Continue Watching keep the Worker country without a country header', async () => {
+    const a = await makeViewer('alice');
+    __setConfigForTest({ countrySet: new Set(['MY']), routesMap: new Map([['node1', { prefix: 'node1', target: UP, viewers_enabled: 1 }]]) });
+    const viewer = { token: a.token, edgeCountry: 'MY' };
+    const progress = await call('/emby/Sessions/Playing/Progress', {
+        ...viewer, method: 'POST', body: { ItemId: 'm1', PositionTicks: 100 },
+    });
+    assert.equal(progress.status, 204);
+    const resume = await call('/emby/Users/U1/Items/Resume', viewer);
+    assert.equal(resume.status, 200);
+    assert.deepEqual((await resume.json()).Items.map(i => i.Id), ['m1']);
 });
 
 test('hidden libraries are dropped from Views only for that viewer', async () => {

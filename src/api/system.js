@@ -26,25 +26,12 @@ export async function handleSystem(request, env, ctx, url) {
         }
         if (!env.DB) return new Response('no DB', { status: 500 });
         const t0 = Date.now();
-        // 自节流：外部 ~1 分钟级 cron 会把探测频率抬高到 CF cron 的 3 倍，
-        // 这里降级为“冗余看门狗”——只有当最新一次探测数据已经陈旧（>=4 分钟）
-        // 时才真正补跑一次，否则直接跳过，避免重复写 D1。
+        const headers = { 'Cache-Control': 'no-store' };
         try {
-            await ensureSchema(env);
-            const now = Math.floor(Date.now() / 1000);
-            const { results } = await dbAll(env, `SELECT MAX(ts) AS t FROM emby_probes`);
-            const lastTs = (results && results[0] && results[0].t) || 0;
-            if (lastTs && (now - lastTs) < 240) {
-                return Response.json({ ok: true, skipped: 'fresh', age_s: now - lastTs });
-            }
-        } catch (e) {
-            // fail-open：新鲜度检查本身出错不应阻塞探测
-        }
-        try {
-            await probeAll(env);
-            return Response.json({ ok: true, ms: Date.now() - t0 });
-        } catch (e) {
-            return Response.json({ ok: false, error: String(e && e.message || e), ms: Date.now() - t0 }, { status: 500 });
+            const summary = await probeAll(env);
+            return Response.json({ ok: true, ...summary, ms: Date.now() - t0 }, { headers });
+        } catch {
+            return Response.json({ ok: false, error: '探测记录处理失败', ms: Date.now() - t0 }, { status: 500, headers });
         }
     }
 
@@ -63,10 +50,10 @@ export async function handleSystem(request, env, ctx, url) {
                   FROM routes WHERE monitor_enabled = 1
             `);
             const now = Math.floor(Date.now() / 1000);
-            await maybeFetchMediaCounts(env, routes || [], now);
-            return Response.json({ ok: true, routes: (routes || []).length, ms: Date.now() - t0 });
-        } catch (e) {
-            return Response.json({ ok: false, error: String(e && e.message || e), ms: Date.now() - t0 }, { status: 500 });
+            const updated = await maybeFetchMediaCounts(env, routes || [], now);
+            return Response.json({ ok: true, routes: (routes || []).length, updated, ms: Date.now() - t0 }, { headers: { 'Cache-Control': 'no-store' } });
+        } catch {
+            return Response.json({ ok: false, error: '媒体计数处理失败', ms: Date.now() - t0 }, { status: 500 });
         }
     }
 

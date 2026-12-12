@@ -129,7 +129,7 @@ export function mount(root) {
             return html`<tr class="${isActive ? 'cdn-active' : ''}">
                 <td class="cdn-dom"><span class="num">${it.domain}</span>${isActive ? html` <span class="sp-tag ok">生效中</span>` : ''}${it.builtin ? html` <span class="sp-tag">内置</span>` : ''}${ms != null && ms === best ? html` <span class="sp-tag acc">最快</span>` : ''}</td>
                 <td class="cdn-note wrap muted">${it.note || ''}</td>
-                <td class="cdn-en"><input type="checkbox" class="switch" data-change="toggle" data-id="${it.id}" ${it.enabled ? 'checked' : ''} aria-label="启用 ${it.domain}"></td>
+                <td class="cdn-en"><label class="hit"><input type="checkbox" class="switch" data-change="toggle" data-id="${it.id}" ${it.enabled ? 'checked' : ''} aria-label="启用 ${it.domain}"></label></td>
                 <td class="cdn-lat" title="${run?.ips?.join(' ') || ''}">${latencyCell(ms, text)}</td>
                 <td class="r cdn-act">
                     ${isActive ? html`<span class="st"><i></i>当前线路</span>`
