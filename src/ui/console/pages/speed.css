@@ -76,7 +76,8 @@
     .sp-tbl thead th.sp-sort { margin-left: auto; padding-right: 16px; }
     .sp-tbl thead th.sp-ck::after { content: "全选"; }
     .sp-tbl thead th.sp-ck { display: flex; align-items: center; width: auto; }
-    .sp-th-btn { min-height: 44px; padding: 0 4px; }
+    .sp-custom summary { min-height: 44px; padding: 11px 0; }
+    .sp-th-btn { min-width: 44px; min-height: 44px; padding: 0 4px; }
     .sp-tbl tbody tr:not(.sp-none) { display: grid; grid-template-columns: 44px auto minmax(0, 1fr) auto; grid-template-areas: "ck target target lat" "ck st rec act"; align-items: center; column-gap: 8px; padding: 6px 16px 8px 0; border-bottom: 1px solid var(--line-soft); }
     .sp-tbl tbody tr:not(.sp-none) td { padding: 0; border: 0; background: none !important; white-space: normal; }
     .sp-tbl td.sp-ck { grid-area: ck; align-self: stretch; padding: 0; }
@@ -86,9 +87,17 @@
     .sp-tbl td.sp-rec { grid-area: rec; font-size: 12px; }
     .sp-tbl td.sp-act { grid-area: act; justify-self: end; }
     .sp-hit { width: 44px; height: 100%; min-height: 44px; }
-    .sp-copy { min-height: 32px; overflow-wrap: anywhere; }
+    .sp-copy { min-width: 44px; min-height: 44px; overflow-wrap: anywhere; }
     .sp-lat-bar { width: 36px; }
 
     .sp-selbar:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 12px; position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 6; padding: 8px 16px; background: var(--panel); border-top: 1px solid var(--line); }
     .sp.has-sel { padding-bottom: 64px; }
+}
+
+/* Seven 44px source selectors do not fit side by side on a small phone. */
+@media (max-width: 349px) {
+    .sp-tools .seg { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+    .sp-tools .seg label { grid-column: span 3; }
+    .sp-tools .seg label:nth-child(n+5) { grid-column: span 4; border-top: 1px solid var(--line); }
+    .sp-tools .seg label:nth-child(5) span { border-left: 0; }
 }

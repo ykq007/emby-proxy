@@ -40,6 +40,13 @@ function dialog(className, content) {
     const d = document.createElement('dialog');
     d.className = className;
     render(d, content);
+    const heading = d.querySelector('h2');
+    if (heading) {
+        heading.id ||= 'dialog-title-' + document.querySelectorAll('dialog').length;
+        d.setAttribute('aria-labelledby', heading.id);
+    } else {
+        d.setAttribute('aria-label', d.querySelector('nav')?.getAttribute('aria-label') || '操作选项');
+    }
     d.addEventListener('close', () => d.remove());
     d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
     document.body.append(d);
@@ -93,5 +100,7 @@ export function setStatusLine(text, level = 'ok') {
     if (!el) return;
     el.hidden = !text;
     el.className = 'status-line st ' + level;
-    el.querySelector('span').textContent = text;
+    const label = el.querySelector('span');
+    if (label.textContent !== text) label.textContent = text;
+    el.title = text;
 }

@@ -48,7 +48,7 @@
     .stats-log thead tr { display: flex; }
     .stats-log thead th { display: none; }
     .stats-log thead th:first-child { display: flex; align-items: center; min-height: 44px; flex: 1; }
-    .th-sort { min-height: 44px; }
+    .th-sort { min-width: 44px; min-height: 44px; }
     .stats-log tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 16px; border-bottom: 1px solid var(--line-soft); }
     .stats-log tbody td { padding: 0 !important; border: 0; min-width: 0; }
     .stats-log .ip { grid-row: 2; grid-column: 1; max-width: 19ch; overflow: hidden; text-overflow: ellipsis; color: var(--tx2); font-size: 12px; }

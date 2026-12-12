@@ -47,14 +47,14 @@ export function mount(root) {
             </section>
             ${data.nodes.length ? html`
                 <div class="tbl-wrap">
-                    <table class="tbl">
+                    <table class="tbl vw-limits" aria-label="节点并发与登录权限">
                         <thead><tr><th scope="col">节点</th><th scope="col" class="r">已分配</th><th scope="col">并发上限</th><th scope="col">允许观看账号登录</th></tr></thead>
                         <tbody>${data.nodes.map(n => html`
                             <tr>
                                 <td>${nodeName(n)}</td>
-                                <td class="r num ${isFull(n, used) ? 'vw-full' : ''}">${used[n.prefix] || 0}${n.max_concurrent ? ' / ' + n.max_concurrent : ''}</td>
-                                <td class="vw-capcell"><input class="num" type="number" min="0" inputmode="numeric" value="${n.max_concurrent || ''}" placeholder="不限" aria-label="/${n.prefix} 并发上限，留空不限" data-change="nodeCap" data-prefix="${n.prefix}"></td>
-                                <td><label class="hit"><input type="checkbox" class="switch" ${n.viewers_enabled ? 'checked' : ''} aria-label="/${n.prefix} 允许观看账号登录" data-change="nodeEnabled" data-prefix="${n.prefix}"></label></td>
+                                <td class="r num ${isFull(n, used) ? 'vw-full' : ''}"><span class="vw-caption" aria-hidden="true">已分配 </span>${used[n.prefix] || 0}${n.max_concurrent ? ' / ' + n.max_concurrent : ''}</td>
+                                <td class="vw-capcell"><span class="vw-caption" aria-hidden="true">并发上限</span><input class="num" type="number" min="0" inputmode="numeric" value="${n.max_concurrent || ''}" placeholder="不限" aria-label="/${n.prefix} 并发上限，留空不限" data-change="nodeCap" data-prefix="${n.prefix}"></td>
+                                <td><label class="hit"><span class="vw-caption" aria-hidden="true">允许登录</span><input type="checkbox" class="switch" ${n.viewers_enabled ? 'checked' : ''} aria-label="/${n.prefix} 允许观看账号登录" data-change="nodeEnabled" data-prefix="${n.prefix}"></label></td>
                             </tr>`)}
                         </tbody>
                     </table>

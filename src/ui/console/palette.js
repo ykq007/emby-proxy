@@ -18,9 +18,10 @@ export function openPalette() {
     document.querySelectorAll('dialog.palette').forEach(old => old.remove());
     const d = document.createElement('dialog');
     d.className = 'palette';
+    d.setAttribute('aria-label', '命令面板');
     render(d, html`
-        <input type="search" placeholder="跳转页面、执行操作、搜索节点" aria-label="命令" autocomplete="off">
-        <ul role="listbox" aria-label="结果"></ul>`);
+        <input type="search" role="combobox" aria-controls="commands" aria-expanded="true" aria-autocomplete="list" placeholder="跳转页面、执行操作、搜索节点" aria-label="命令" autocomplete="off">
+        <ul id="commands" role="listbox" tabindex="0" aria-label="结果"></ul><p role="status" class="muted" hidden>没有匹配项</p>`);
     document.body.append(d);
     const input = d.querySelector('input');
     const list = d.querySelector('ul');
@@ -32,8 +33,13 @@ export function openPalette() {
         items = allCommands().filter(c => !q || (c.label + ' ' + (c.hint || '')).toLowerCase().includes(q)).slice(0, 50);
         active = Math.min(active, Math.max(items.length - 1, 0));
         render(list, items.length
-            ? items.map((c, i) => html`<li role="option" data-i="${i}" aria-selected="${i === active}"><span>${c.label}</span><span class="muted">${c.hint || ''}</span></li>`)
-            : html`<li class="muted">没有匹配项</li>`);
+            ? items.map((c, i) => html`<li id="command-${i}" role="option" data-i="${i}" aria-selected="${i === active}"><span>${c.label}</span><span class="muted">${c.hint || ''}</span></li>`)
+            : '');
+        list.hidden = !items.length;
+        d.querySelector('p').hidden = !list.hidden;
+        input.setAttribute('aria-expanded', String(!list.hidden));
+        if (items.length) input.setAttribute('aria-activedescendant', 'command-' + active);
+        else input.removeAttribute('aria-activedescendant');
         list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
     };
     const run = i => {
@@ -44,8 +50,12 @@ export function openPalette() {
     };
 
     input.addEventListener('input', () => { active = 0; draw(); });
-    input.addEventListener('keydown', e => {
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    d.addEventListener('keydown', e => {
+        if (e.isComposing) return;
+        if (e.key === 'Escape') {
+            e.preventDefault(); // A search input would otherwise clear before closing.
+            d.close();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             active = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % Math.max(items.length, 1);
             draw();
