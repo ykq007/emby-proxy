@@ -34,7 +34,7 @@ export function mount(root, page) {
             auth: s.auth.get(route.prefix) || null,
             trend: s.trends?.get(route.prefix) || null,
             ping: s.pings.get(route.prefix),
-            status: s.probeError ? 'unknown' : nodeStatus(route, card),
+            status: s.probeError && route.monitor_enabled !== 0 ? 'unknown' : nodeStatus(route, card),
             authError: s.authError,
         };
     };
@@ -45,7 +45,7 @@ export function mount(root, page) {
     render(root, html`
         <div class="readout ov-readout" hidden></div>
         <div class="ov-notice" hidden>
-            <span role="status">探测数据读取失败，节点状态未知。</span>
+            <span role="status">探测数据读取失败，受监控的节点状态未知。</span>
             <button type="button" class="btn" data-action="refreshProbes">重试</button>
         </div>
         <div class="toolbar ov-toolbar" hidden>
@@ -106,20 +106,21 @@ export function mount(root, page) {
         const st = healthStats(current);
         const ready = s.loadedAt && !s.error && s.routes.length;
         $('.readout').hidden = !ready;
-        $('.ov-notice').hidden = !ready || !s.probeError;
+        const unavailable = s.probeError && st.monitored > 0;
+        $('.ov-notice').hidden = !ready || !unavailable;
         if (!ready) {
             setStatusLine(s.error ? '节点读取失败' : s.loadedAt ? '暂无节点' : '正在读取', s.error ? 'err' : 'off');
             return;
         }
-        const verdict = s.probeError ? { text: '状态未知', level: 'warn' } : healthVerdict(st);
+        const verdict = unavailable ? { text: '状态未知', level: 'warn' } : healthVerdict(st);
         setStatusLine(verdict.text, verdict.level);
-        const pending = st.wait + st.stale;
+        const pending = unavailable ? st.monitored : st.wait + st.stale;
         const traffic = s.traffic == null ? '…' : s.traffic;
         const edge = s.edge ? (s.edge.entryColo + (s.edge.egressColo && s.edge.egressColo !== s.edge.entryColo ? '→' + s.edge.egressColo : '')) : '';
         render($('.readout'), html`
             <div><div class="l">在线 / 监控中</div><div class="v num">${s.probeError || !st.monitored ? '—' : html`${st.online}<small>/ ${st.monitored}</small>`}</div></div>
             <div><div class="l">离线</div><div class="v num ${st.down.length ? 'err' : ''}">${s.probeError || !st.monitored ? '—' : st.down.length}</div></div>
-            <div title="待探测、探测过期或状态未知"><div class="l">待核实</div><div class="v num ${pending || s.probeError ? 'warn' : ''}">${s.probeError ? st.total : pending}</div></div>
+            <div title="待探测、探测过期或状态未知"><div class="l">待核实</div><div class="v num ${pending ? 'warn' : ''}">${pending}</div></div>
             <div><div class="l">边缘延迟</div><div class="v num" title="${s.edge ? `访客入口 ${s.edge.entryCountry} ${s.edge.entryCity || ''} (${s.edge.entryColo}) · Worker 落地 ${s.edge.egressColo}` : '你到 Cloudflare 边缘'}">${
                 s.rtt == null ? '…' : s.rtt === 'err' ? html`<span class="st err">断连</span>` : html`<span class="st ${rttTone(s.rtt)}">${s.rtt}</span><small>ms<span class="ov-edge">${edge ? ' · ' + edge : ''}</span></small>`}</div></div>
             <div><div class="l">今日流量</div><div class="v num">${/\d/.test(traffic) ? traffic : html`<small class="ov-na">${traffic}</small>`}</div></div>
@@ -129,7 +130,7 @@ export function mount(root, page) {
     function drawUpdated() {
         const el = $('.ov-updated');
         const ts = s.probedAt;
-        el.textContent = s.probeError ? '探测数据不可用' : ts ? '状态更新于 ' + ago(ts) : '';
+        el.textContent = ts ? '状态更新于 ' + ago(ts) : '';
         el.classList.toggle('ov-stale', !ts || Date.now() - ts >= 300e3);
     }
 
