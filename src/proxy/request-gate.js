@@ -1,9 +1,13 @@
 import { loadCountryAllowlist, loadHotlinkHosts } from '../routing/validate.js';
 import { hostMatchesAllowlist } from '../routing/manual-redirect-allowlist.js';
 
+export function requestCountry(request) {
+    return (request.cf?.country ?? request.headers.get('cf-ipcountry') ?? '').toUpperCase();
+}
+
 export function decideCountryGate(request, allowSet) {
     if (!allowSet) return null;
-    const country = (request.headers.get('cf-ipcountry') || '').toUpperCase();
+    const country = requestCountry(request);
     if (!country || country === 'XX' || !allowSet.has(country)) {
         return new Response('Forbidden: country not allowed', { status: 403 });
     }
