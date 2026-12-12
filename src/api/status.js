@@ -44,15 +44,15 @@ export async function handleStatusApi(request, env, ctx, url) {
             return Response.json({ success: true });
         } catch (e) { return Response.json({ success: false, error: e.message }, { status: 400 }); }
     }
-    // Admin probe data: same shape as /status (cards[]) — drives ECG strips on overview.
+    // Admin-only status cards. Never echo raw database errors or cache a health result.
     if (url.pathname === '/api/status/probes' && request.method === 'GET') {
         if (!env.DB) return Response.json({ success: false, error: '未绑定 D1 数据库' }, { status: 500 });
         try {
             // 管理端：开启后台实时刷新，使面板计数趋近实时。
             const data = await loadStatusData(env, { liveRefresh: true, ctx });
-            return Response.json({ success: true, cards: data.cards });
-        } catch (e) {
-            return Response.json({ success: false, error: e.message }, { status: 500 });
+            return Response.json({ success: true, cards: data.cards }, { headers: { 'Cache-Control': 'no-store' } });
+        } catch {
+            return Response.json({ success: false, error: '读取探测记录失败' }, { status: 500 });
         }
     }
     if (url.pathname === '/api/status/auth-state' && request.method === 'GET') {

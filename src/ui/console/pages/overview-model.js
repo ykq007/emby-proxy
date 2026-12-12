@@ -15,6 +15,7 @@ export const STATUS = {
     live: { cls: 'ok', label: '播放中' },
     up: { cls: 'ok', label: '在线' },
     wait: { cls: 'off', label: '待探测' },
+    stale: { cls: 'warn', label: '探测过期' },
     off: { cls: 'off', label: '未监控' },
 };
 
@@ -29,8 +30,12 @@ export function lastPlayTime(lastPlay) {
 export function nodeStatus(route, card, now = Date.now()) {
     if (!card) return 'off';
     if (!card.latest_ts) return 'wait';
+    // Allow two normal four-minute cycles plus jitter. Old data is not a verdict.
+    const age = now - card.latest_ts * 1000;
+    if (!Number.isFinite(age) || age < 0 || age >= 600e3) return 'stale';
     if (!card.ok) return 'down';
-    return now - lastPlayTime(route.last_play) < 3600e3 ? 'live' : 'up';
+    const played = now - lastPlayTime(route.last_play);
+    return played >= 0 && played < 3600e3 ? 'live' : 'up';
 }
 
 // Offline first, then the saved order. Array.prototype.sort is stable.
@@ -42,18 +47,23 @@ export function healthStats(nodes) {
     return {
         total: nodes.length,
         monitored: monitored.length,
+        off: nodes.length - monitored.length,
+        wait: monitored.filter(n => n.status === 'wait').length,
+        stale: monitored.filter(n => n.status === 'stale').length,
         online: monitored.filter(n => n.status === 'up' || n.status === 'live').length,
         down: down.map(n => n.route.remark || n.route.prefix),
     };
 }
 
 // One-line verdict for the top bar. level feeds setStatusLine: ok, warn, err or off.
-export function healthVerdict({ total, monitored, online, down }) {
+export function healthVerdict({ total, monitored, online, down, stale, wait }) {
     if (!total) return { text: '尚无反代节点', level: 'off' };
     if (!monitored) return { text: '监控未开启', level: 'off' };
-    if (!down.length) return { text: '全部节点在线', level: 'ok' };
-    const names = down.slice(0, 3).join('、') + (down.length > 3 ? ' 等' : '');
-    return { text: `${down.length} 个节点离线：${names}`, level: online / monitored >= 0.5 ? 'warn' : 'err' };
+    // This global status survives page changes. Never expose names or aliases here.
+    if (down.length) return { text: `${down.length} 个节点离线`, level: online / monitored >= 0.5 ? 'warn' : 'err' };
+    if (stale) return { text: `${stale} 个节点探测过期`, level: 'warn' };
+    if (wait) return { text: `${wait} 个节点待探测`, level: 'off' };
+    return { text: '全部监控节点在线', level: 'ok' };
 }
 
 export function probeBars(history, n = 20) {
