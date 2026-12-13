@@ -46,6 +46,9 @@ export async function handleRequest(request, env, ctx) {
         });
     }
 
+    // All eight admin handlers below own /api/ routes. Never skip the public or auth gates.
+    if (!url.pathname.startsWith('/api/')) return proxyRequest(request, env, ctx, url);
+
     // ── 管理端点（保持原始相对顺序）──────────────────────
     if (r = await handleCf(request, env, ctx, url)) return r;                // analytics / route-trends / deploy / purge-cache
     if (r = await handlePlacement(request, env, ctx, url)) return r;         // placement GET / POST（改 Worker 落地机房，必须在鉴权之后）

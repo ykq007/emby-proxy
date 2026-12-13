@@ -31,6 +31,7 @@
     "eslint": "^10.6.0",
     "globals": "^17.7.0",
     "javascript-obfuscator": "^4.1.0",
+    "miniflare": "4.20260603.0",
     "wrangler": "^4.98.0"
   }
 }

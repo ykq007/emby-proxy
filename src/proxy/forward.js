@@ -33,8 +33,7 @@ function canShareAsset(headers, search) {
 //      cache: 静态资源缓存（默认开）, prefix: 节点前缀（R2 键）, publicPrefix: 改写后地址的路径前缀（默认 /<prefix>）,
 //      manualRedirectSet: 3xx 原样透传的域名, timing: { tStart, d1Ms, cacheHit }（Server-Timing 诊断） }
 export async function forwardToNode(request, env, ctx, t) {
-    const url = new URL(request.url);
-    const proxyOrigin = url.origin;
+    const url = t.url ?? new URL(request.url);
     const targetUrls = t.targets; const remainingPath = t.path || '';
     const search = t.search ?? url.search;
     const currentMode = t.mode || 'off'; const customHeadersRaw = t.customHeaders || '';
@@ -58,7 +57,7 @@ export async function forwardToNode(request, env, ctx, t) {
         if (cached) return cached;
     }
 
-    let finalResponse = null;
+    let finalResponse = null, winningUrl;
     let triedUpstreamIndex = -1; let triedUpstreamCount = 0;
 
     // #14: 上游故障转移循环耗时（从进入循环前到拿到 finalResponse/耗尽为止）。
@@ -102,6 +101,7 @@ export async function forwardToNode(request, env, ctx, t) {
             } else {
                 markUpstreamSuccess(targetUrls[i]);
             }
+            winningUrl = targetUrl;
             triedUpstreamIndex = i;
             finalResponse = response; break;
         } catch {
@@ -119,8 +119,6 @@ export async function forwardToNode(request, env, ctx, t) {
         return new Response(message, { status: 502, headers: { 'Cache-Control': 'no-store' } });
     }
 
-    // Location 相对实际响应 URL 解析；合成响应可能没有 url，使用胜出地址而非首地址。
-    const upstreamUrl = new URL(finalResponse.url || targetUrls[triedUpstreamIndex] + remainingPath + search);
     const responseHeaders = new Headers(finalResponse.headers);
     const publicAsset = canCache && finalResponse.status === 200
         && !hasAny(responseHeaders, ['set-cookie', 'content-range', 'vary']);
@@ -143,8 +141,13 @@ export async function forwardToNode(request, env, ctx, t) {
             `d1;dur=${d1Ms};desc="${d1Desc}", upstream;dur=${upstreamMs}, total;dur=${totalMs}`);
     }
 
-    // 统一前缀变量，确保绝对安全，不会抛出未定义错误
-    // 假设你前面获取路由节点的变量叫 matchedPrefix，如果有值就带上斜杠
+    // A byte range is never rewritten. Don't even inspect the stream or parse its URL again.
+    responseHeaders.set('Access-Control-Allow-Origin', '*');
+    if (finalResponse.status === 206) return new Response(finalResponse.body, {
+        status: 206, statusText: finalResponse.statusText, headers: responseHeaders,
+    });
+
+    // Only redirects and rewritable text need the effective URL (scheme fallback can change it).
     const safePrefix = t.publicPrefix ?? (matchedPrefix ? `/${matchedPrefix}` : '');
 
     // ==========================================
@@ -153,6 +156,7 @@ export async function forwardToNode(request, env, ctx, t) {
     if ([301, 302, 303, 307, 308].includes(finalResponse.status)) {
         const location = responseHeaders.get('Location');
         if (location) {
+            const upstreamUrl = finalResponse.url ? new URL(finalResponse.url) : winningUrl;
             // F3: 若 Location 指向白名单域名，则直接透传 3xx，不再套代理前缀
             let absHost = null;
             try {
@@ -165,7 +169,6 @@ export async function forwardToNode(request, env, ctx, t) {
                 ? await getManualRedirectHosts(env)
                 : (t.manualRedirectSet || new Set());
             if (absHost && hostMatchesAllowlist(absHost, allowlist)) {
-                responseHeaders.set('Access-Control-Allow-Origin', '*');
                 finalResponse.body?.cancel().catch(() => {});
                 responseHeaders.delete('Content-Length');
                 responseHeaders.delete('Content-Encoding');
@@ -192,47 +195,37 @@ export async function forwardToNode(request, env, ctx, t) {
         }
     }
 
-    responseHeaders.set('Access-Control-Allow-Origin', '*');
+    // Don't lower-case and inspect every path, or parse another URL, on binary / HEAD responses.
+    const canRewrite = finalResponse.status === 200 && request.method !== 'HEAD' && finalResponse.body;
+    const contentType = canRewrite ? (responseHeaders.get('content-type') || '') : '';
+    const json = /json/i.test(contentType);
+    const needsJsonPlayback = json && /playbackinfo/i.test(url.pathname);
+    const needsSystemInfo = json && /\/system\/info(\/public)?$/i.test(url.pathname);
+    const needsManifest = canRewrite && (/\.(m3u8|mpd)$/i.test(url.pathname) || /mpegurl|dash\+xml/i.test(contentType));
+    const needsHtmlJs = /text\/html|text\/javascript|application\/javascript/i.test(contentType);
 
-    // ==========================================
-    // 2.10 响应体重写 (PlaybackInfo / M3U8 / 前后端分离自动兼容)
-    // ==========================================
+    if (needsJsonPlayback || needsSystemInfo || needsManifest || needsHtmlJs) {
+        // 🌟 前后端分离核心：前端 origin 已知，响应体里出现的其他 origin 就是泄露的后端地址
+        const frontendOrigin = (finalResponse.url ? new URL(finalResponse.url) : winningUrl).origin;
+        const proxyOrigin = url.origin;
 
-    // 🌟 前后端分离核心：前端 origin 已知，响应体里出现的其他 origin 就是泄露的后端地址
-    const frontendOrigin = upstreamUrl.origin;
+        // 通用 URL 改写：把非前端、非代理自身的绝对 URL 都套上代理前缀
+        // 正则只匹配到合法 URL 字符结束（不吃引号、空白、括号、逗号、分号）
+        function rewriteBackendUrls(text) {
+            return text.replace(/https?:\/\/[^\s"'`<>{}|\\^[\]#,;)]+/g, matched => {
+                // 去掉尾部可能被误匹配的标点
+                const trail = matched.match(/[.,;)]+$/)?.[0] || '';
+                const clean = trail ? matched.slice(0, -trail.length) : matched;
+                try {
+                    const u = new URL(clean);
+                    if (u.origin !== frontendOrigin && u.origin !== proxyOrigin) {
+                        return proxyOrigin + safePrefix + '/' + clean + trail;
+                    }
+                } catch (e) { }
+                return matched;
+            });
+        }
 
-    // 通用 URL 改写：把非前端、非代理自身的绝对 URL 都套上代理前缀
-    // 正则只匹配到合法 URL 字符结束（不吃引号、空白、括号、逗号、分号）
-    function rewriteBackendUrls(text) {
-        return text.replace(/https?:\/\/[^\s"'`<>{}|\\^[\]#,;)]+/g, matched => {
-            // 去掉尾部可能被误匹配的标点
-            const trail = matched.match(/[.,;)]+$/)?.[0] || '';
-            const clean = trail ? matched.slice(0, -trail.length) : matched;
-            try {
-                const u = new URL(clean);
-                if (u.origin !== frontendOrigin && u.origin !== proxyOrigin) {
-                    return proxyOrigin + safePrefix + '/' + clean + trail;
-                }
-            } catch (e) { }
-            return matched;
-        });
-    }
-
-    const contentType = (responseHeaders.get("content-type") || '').toLowerCase();
-    const pathLower = url.pathname.toLowerCase();
-
-    // 判断是否需要做响应体重写，避免对不需要处理的请求读取 body
-    const needsJsonPlayback = finalResponse.status === 200 && contentType.includes("json") && pathLower.includes("playbackinfo");
-    const needsSystemInfo = finalResponse.status === 200 && contentType.includes("json") && /\/system\/info(\/public)?$/i.test(pathLower);
-    const needsManifest = finalResponse.status === 200 && (
-        pathLower.endsWith('.m3u8') || pathLower.endsWith('.mpd') ||
-        contentType.includes('mpegurl') || contentType.includes('dash+xml')
-    );
-    const needsHtmlJs = finalResponse.status === 200 && frontendOrigin && (
-        contentType.includes('text/html') || contentType.includes('text/javascript') || contentType.includes('application/javascript')
-    );
-
-    if (request.method !== 'HEAD' && finalResponse.body && (needsJsonPlayback || needsSystemInfo || needsManifest || needsHtmlJs)) {
         try {
             const bodyText = await finalResponse.text();
 

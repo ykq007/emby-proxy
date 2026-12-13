@@ -120,7 +120,8 @@ export async function handleViewerRequest(request, env, ctx, opts) {
     // 上游令牌失效 → 以同一设备身份重新登录，再发一次（401 说明上游没收下，任何方法都可安全重放）。
     // 规则在 sync.bend，LAWS.bend 证明观看记录写入与上游账号一致。
     const send = async (req) => {
-        const retry = req.clone();
+        // A bodyless request is reusable. Only tee a stream that may need replay after a 401.
+        const retry = req.body ? req.clone() : req;
         let r = await forward(req);
         if (Sync.retry(answer(r))) {
             await dropDeviceSession(env, prefix, device);

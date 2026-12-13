@@ -301,3 +301,108 @@ test('__resetConfigCache clears state so the next getConfig treats it as a cold 
     assert.equal(cacheHit, false);
     assert.equal(db.batchCalls, 1);
 });
+
+test('a burst shares only the plain parsed config and does not wait for Cache API writes', async t => {
+    const stored = Promise.withResolvers();
+    let writes = 0;
+    const original = globalThis.caches;
+    globalThis.caches = { default: { put: () => { writes++; return stored.promise; } } };
+    t.after(() => { if (original) globalThis.caches = original; else delete globalThis.caches; });
+    const db = makeDB({ routeRows: [{ prefix: 'hot', target: 'https://example.test' }] });
+    const background = [];
+    const ctx = { waitUntil: p => background.push(p) };
+    const results = await Promise.all(Array.from({ length: 16 }, () => getConfig({ DB: db }, ctx)));
+    assert.equal(db.batchCalls, 1);
+    assert.equal(writes, 1);
+    assert.equal(results.every(r => r.config === results[0].config && !r.cacheHit), true);
+    assert.equal((await getConfig({ DB: db })).cacheHit, true);
+    stored.resolve();
+    await Promise.all(background);
+});
+
+test('editing a route while its old read is pending cannot repopulate the cache', async () => {
+    const started = Promise.withResolvers();
+    const routes = [{ prefix: 'original' }];
+    const db = makeDB({ routeRows: routes });
+    const batch = db.batch.bind(db);
+    db.batch = async statements => {
+        const n = db.batchCalls;
+        const page = await batch(statements);
+        page[0].results = [...page[0].results];
+        if (!n) await started.promise;
+        return page;
+    };
+    const env = { DB: db };
+    const first = getConfig(env);
+    const joining = getConfig(env);
+    await new Promise(resolve => setImmediate(resolve));
+    routes[0] = { prefix: 'edited' };
+    invalidateConfigCache();
+    const next = await getConfig(env);
+    assert.equal(next.config.routesMap.has('edited'), true);
+    started.resolve();
+    await first;
+    assert.equal((await joining).config, next.config);
+    assert.equal((await getConfig(env)).config, next.config);
+    assert.equal(db.batchCalls, 2);
+});
+
+test('a stranded owner cannot block the isolate or overwrite a newer refresh', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const delay = Promise.withResolvers();
+    const db = makeDB({ routeRows: [{ prefix: 'second' }] });
+    const query = db.batch.bind(db);
+    let tries = 0;
+    db.batch = statements => ++tries === 1 ? delay.promise : query(statements);
+    const env = { DB: db };
+    const first = getConfig(env);
+    const next = getConfig(env);
+    t.mock.timers.tick(3001);
+    const loaded = await next;
+    assert.equal(tries, 2);
+    assert.ok(loaded.config.routesMap.has('second'));
+    delay.resolve([{ results: [{ prefix: 'first' }] }, { results: [] }]);
+    await first;
+    assert.equal((await getConfig(env)).config, loaded.config);
+});
+
+test('failures coalesce only while pending; distinct DB bindings never share a flight or warm routes', async () => {
+    const a = makeDB({ routeRows: [{ prefix: 'a' }] });
+    const b = makeDB({ routeRows: [{ prefix: 'b' }] });
+    const c = makeDB();
+    let attempts = 0;
+    c.batch = async () => { attempts++; throw new Error('unavailable'); };
+    const results = await Promise.all([a, b, c, c].map(DB => getConfig({ DB })));
+    assert.equal(results[0].config.routesMap.has('a'), true);
+    assert.equal(results[1].config.routesMap.has('a'), false);
+    assert.equal(results[2].config.ok, false);
+    assert.equal(results[3].config.ok, false);
+    assert.equal(attempts, 1);
+    assert.equal((await getConfig({ DB: b })).config.routesMap.has('b'), true);
+    assert.equal((await getConfig({ DB: c })).config.ok, false);
+    assert.equal(attempts, 2);
+});
+
+test('editing during a slow Cache API put leaves the newest snapshot, not the old one', async t => {
+    const writes = [], background = [];
+    const release = Promise.withResolvers();
+    const original = globalThis.caches;
+    globalThis.caches = { default: { async put(url, response) {
+        const { routes } = await response.json();
+        if (routes[0].prefix === 'old') await release.promise;
+        writes.push(routes[0].prefix);
+    } } };
+    t.after(() => { if (original) globalThis.caches = original; else delete globalThis.caches; });
+    const routes = [{ prefix: 'old' }];
+    const env = { DB: makeDB({ routeRows: routes }) };
+    const ctx = { waitUntil: p => background.push(p) };
+    await getConfig(env, ctx);
+    for (const prefix of ['middle', 'latest']) {
+        invalidateConfigCache();
+        routes[0] = { prefix };
+        await getConfig(env, ctx);
+    }
+    release.resolve();
+    await Promise.all(background);
+    assert.deepEqual(writes, ['old', 'latest']);
+});
