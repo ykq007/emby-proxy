@@ -26,11 +26,12 @@ const FAIL_RETRY_MS = 10000;
 const SNAPSHOT_URL = 'https://emby-proxy.internal/__config_snapshot__';
 const SNAPSHOT_REFRESH_MS = 5 * 60000;
 
-// _cache.data === null 表示「未加载 / 已失效，下次 getConfig 必须重新走一次 batch」。
-let _cache = { data: null, loadedAt: 0 };
-// 最近一次成功加载的配置（不随 invalidateConfigCache 清空）：DB 故障时的内存兜底。
-let _lastGood = null;
-let _snapshot = { body: '', savedAt: 0 };
+// Each D1 binding owns its snapshot and in-flight read. Never share a Request,
+// Response, execution context or stream between requests.
+const JOIN_LIMIT_MS = 3000;
+let states = new WeakMap();
+let revision = 0;
+let testSeed = null;
 
 function emptyConfig(extra = {}) {
     return {
@@ -64,17 +65,33 @@ function snapshotCache() {
     try { return (typeof caches !== 'undefined' && caches.default) || null; } catch (e) { return null; }
 }
 
-async function saveSnapshot(routeRows, kvByKey, now) {
+async function saveSnapshot(state, routeRows, kvByKey, now) {
     const cache = snapshotCache();
     if (!cache) return;
     const body = JSON.stringify({ routes: routeRows, kv: [...kvByKey] });
-    if (body === _snapshot.body && now - _snapshot.savedAt < SNAPSHOT_REFRESH_MS) return;
+    // Don't let a slow put restore the pre-edit snapshot. While there is a writer,
+    // hand it the latest plain body (not a Response) and drop intermediate versions.
+    const next = { body, savedAt: now };
+    if (state.writer && now - state.writer.started < 30000) {
+        state.writer.next = next;
+        return;
+    }
+    if (body === state.snapshot?.body && now - state.snapshot.savedAt < SNAPSHOT_REFRESH_MS) return;
+    const writer = state.writer = { started: now, next };
     try {
-        await cache.put(SNAPSHOT_URL, new Response(body, {
-            headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=2592000' },
-        }));
-        _snapshot = { body, savedAt: now };
-    } catch (e) { /* 快照只是兜底，写失败不影响本次请求 */ }
+        while (writer.next && state.writer === writer) {
+            const snapshot = writer.next;
+            writer.next = null;
+            try {
+                await cache.put(SNAPSHOT_URL, new Response(snapshot.body, {
+                    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=2592000' },
+                }));
+                state.snapshot = snapshot;
+            } catch { /* 快照只是兜底，写失败不影响本次请求 */ }
+        }
+    } finally {
+        if (state.writer === writer) state.writer = null;
+    }
 }
 
 async function loadSnapshot() {
@@ -96,17 +113,44 @@ async function loadSnapshot() {
  *   并在 FAIL_RETRY_MS 后再试；两者都没有时返回 ok:false 的哨兵对象（网关按失败即放行
  *   处理，路由按错误处理），且【不缓存】失败结果——下次请求重试。
  */
-export async function getConfig(env) {
-    const now = Date.now();
-    if (_cache.data && (now - _cache.loadedAt) < TTL_MS) {
-        return { config: _cache.data, cacheHit: true, loadMs: 0 };
+export async function getConfig(env, ctx) {
+    if (testSeed) return { config: testSeed, cacheHit: true, loadMs: 0 };
+    if (!env?.DB) return { config: emptyConfig({ ok: false }), cacheHit: false, loadMs: 0 };
+    let state = states.get(env.DB);
+    if (!state) {
+        state = {};
+        states.set(env.DB, state);
+    }
+    if (state.revision === revision && Date.now() - state.loadedAt < TTL_MS) {
+        return { config: state.data, cacheHit: true, loadMs: 0 };
     }
 
-    if (!env || !env.DB) {
-        // 未绑定 DB：网关全部按「未配置」放行（fail-open），路由视为不可解析。
-        return { config: emptyConfig({ ok: false }), cacheHit: false, loadMs: 0 };
+    // A cancelled owner must not leave other requests waiting indefinitely.
+    const active = state.pending;
+    if (active?.revision === revision) {
+        let timer;
+        try {
+            const result = await Promise.race([
+                active.result,
+                new Promise(resolve => { timer = setTimeout(() => resolve(null), JOIN_LIMIT_MS); }),
+            ]);
+            if (result && active.revision === revision) return result;
+        } finally { clearTimeout(timer); }
+        if (state.pending === active) state.pending = null;
+        return getConfig(env, ctx);
     }
 
+    const flight = { revision };
+    state.pending = flight;
+    flight.result = refresh(env, state, flight, ctx).finally(() => {
+        if (state.pending === flight) state.pending = null;
+    });
+    ctx?.waitUntil?.(flight.result);
+    return flight.result;
+}
+
+async function refresh(env, state, flight, ctx) {
+    const current = () => state.pending === flight && flight.revision === revision;
     const t0 = Date.now();
     try {
         const stmts = [
@@ -124,15 +168,23 @@ export async function getConfig(env) {
         const config = buildConfig(routeRows, kvByKey);
 
         const loadedAt = Date.now();
-        _cache = { data: config, loadedAt };
-        _lastGood = config;
-        await saveSnapshot(routeRows, kvByKey, loadedAt);
+        if (current()) {
+            state.data = config;
+            state.revision = revision;
+            state.loadedAt = loadedAt;
+            const saved = saveSnapshot(state, routeRows, kvByKey, loadedAt);
+            if (ctx?.waitUntil) ctx.waitUntil(saved);
+            else await saved;
+        }
         return { config, cacheHit: false, loadMs: loadedAt - t0 };
     } catch (e) {
-        const fallback = _lastGood || await loadSnapshot();
+        const fallback = state.data || await loadSnapshot();
         if (fallback) {
-            _lastGood = fallback;
-            _cache = { data: fallback, loadedAt: Date.now() - TTL_MS + FAIL_RETRY_MS };
+            if (current()) {
+                state.data = fallback;
+                state.revision = revision;
+                state.loadedAt = Date.now() - TTL_MS + FAIL_RETRY_MS;
+            }
             return { config: fallback, cacheHit: false, stale: true, loadMs: Date.now() - t0 };
         }
         return { config: emptyConfig({ ok: false, error: e }), cacheHit: false, loadMs: Date.now() - t0 };
@@ -143,17 +195,17 @@ export async function getConfig(env) {
 // 让本 isolate 上「下一次」getConfig 强制重新加载，实现编辑立即生效（同 isolate），
 // 其余 isolate 最多 60s 内通过自然过期收敛。
 export function invalidateConfigCache() {
-    _cache.data = null;
+    revision++;
+    testSeed = null;
 }
 
 // 仅供测试：整体重置（含 loadedAt），避免用例间状态串扰。
 export function __resetConfigCache() {
-    _cache = { data: null, loadedAt: 0 };
-    _lastGood = null;
-    _snapshot = { body: '', savedAt: 0 };
+    invalidateConfigCache();
+    states = new WeakMap();
 }
 
 // 仅供测试：直接注入一份「已加载」的配置，绕开 D1，让下游代码零 DB 依赖可测。
 export function __setConfigForTest(overrides = {}) {
-    _cache = { data: emptyConfig(overrides), loadedAt: Date.now() };
+    testSeed = emptyConfig(overrides);
 }

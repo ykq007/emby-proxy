@@ -8,6 +8,7 @@ const CB_MAX_COOLDOWN_MS = 300000;    // 冷却上限 5 分钟（指数退避）
 
 // 返回“尝试顺序”索引数组：健康上游在前、冷却中的在后，组内保持原配置序。
 export function orderUpstreamsByHealth(urls, now) {
+    if (urls.length === 1) return [0];
     const healthy = []; const cooling = [];
     for (let i = 0; i < urls.length; i++) {
         const rec = UPSTREAM_CB.get(urls[i]);

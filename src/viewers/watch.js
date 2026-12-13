@@ -2,7 +2,7 @@
 // 写：上游先成功，再写 D1（dual write，调用方保证顺序）。
 // 读：凡 JSON 里带 Id + UserData 的对象，一律用本地记录覆盖（无记录 = 清空），
 //     上游共享账号的观看历史因此不会泄露给 viewer。
-import { dbAll, dbFirst, dbRun } from '../db/helpers.js';
+import { dbAll, dbFirst, dbRun, dbBatch, dbStmt } from '../db/helpers.js';
 
 const PLAYED_RATIO = 0.9;
 const WRITABLE = new Set(['item_type', 'series_id', 'parent_index', 'index_number', 'position_ticks',
@@ -81,14 +81,23 @@ async function setResumeHidden(env, s, itemId, hidden) {
 export async function loadRows(env, s, ids) {
     const out = new Map();
     const uniq = [...new Set(ids.map(String))];
-    // D1 单语句绑定参数上限 100
-    for (let i = 0; i < uniq.length; i += 90) {
-        const chunk = uniq.slice(i, i + 90);
-        const r = await dbAll(env,
-            `SELECT item_id, position_ticks, runtime_ticks, played, is_favorite, last_played FROM watch_state
-              WHERE viewer_id = ? AND prefix = ? AND item_id IN (${chunk.map(() => '?').join(',')})`,
-            s.viewerId, s.prefix, ...chunk);
-        for (const row of r.results || []) out.set(String(row.item_id), row);
+    // Stay under 100 binds per statement; cap the batch even for a full library.
+    const perQuery = 90, perTrip = 8 * perQuery;
+    const query = (read, chunk) => read(env,
+        `SELECT item_id, position_ticks, runtime_ticks, played, is_favorite, last_played FROM watch_state
+          WHERE viewer_id = ? AND prefix = ? AND item_id IN (${chunk.map(() => '?').join(',')})`,
+        s.viewerId, s.prefix, ...chunk);
+    for (let i = 0; i < uniq.length; i += perTrip) {
+        const chunks = [];
+        for (let j = i; j < Math.min(i + perTrip, uniq.length); j += perQuery) {
+            chunks.push(uniq.slice(j, j + perQuery));
+        }
+        const pages = chunks.length === 1
+            ? [await query(dbAll, chunks[0])]
+            : await dbBatch(env, chunks.map(chunk => query(dbStmt, chunk)));
+        for (const page of pages) {
+            for (const row of page.results || []) out.set(String(row.item_id), row);
+        }
     }
     return out;
 }
@@ -205,18 +214,20 @@ export async function buildNextUp(env, s, params, fetchEpisodes) {
     const bySeries = new Map();
     for (const row of r.results || []) {
         if (hidden.has(row.series_id)) continue;
-        const cur = bySeries.get(row.series_id);
+        let cur = bySeries.get(row.series_id);
+        if (!cur) {
+            cur = { last: row, at: 0, played: new Set() };
+            bySeries.set(row.series_id, cur);
+        }
         // 与 Emby 一致：以最近播放的一集为准（回看较早的一集时 Next Up 跟着回去），同一时刻按集序。
-        const at = Number(row.last_played) || 0, curAt = cur ? Number(cur.last.last_played) || 0 : 0;
-        const later = !cur || at > curAt || (at === curAt && (row.parent_index > cur.last.parent_index ||
-            (row.parent_index === cur.last.parent_index && row.index_number > cur.last.index_number)));
-        const played = new Set(cur ? cur.played : []);
-        if (row.played) played.add(String(row.item_id));
-        bySeries.set(row.series_id, {
-            last: later ? row : cur.last,
-            at: Math.max(cur ? cur.at : 0, Number(row.last_played) || 0),
-            played,
-        });
+        const at = Number(row.last_played) || 0;
+        const lastAt = Number(cur.last.last_played) || 0;
+        if (at > lastAt || (at === lastAt && (row.parent_index > cur.last.parent_index ||
+            (row.parent_index === cur.last.parent_index && row.index_number > cur.last.index_number)))) {
+            cur.last = row;
+        }
+        cur.at = Math.max(cur.at, at);
+        if (row.played) cur.played.add(String(row.item_id));
     }
     const want = params.get('SeriesId');
     const series = [...bySeries.entries()].filter(([id]) => !want || id === want).sort((a, b) => b[1].at - a[1].at);

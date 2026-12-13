@@ -18,13 +18,24 @@ export { UPSTREAM_CB, orderUpstreamsByHealth, markUpstreamFailure, markUpstreamS
 export const KEEPALIVE_MEM = new Map();
 export const LASTPLAY_MEM = new Map();
 
+// A row belongs to one config snapshot. Don't retain it or its targets after invalidation.
+const parsedTargets = new WeakMap();
+function targetsFor(route) {
+    let targets = parsedTargets.get(route);
+    if (!targets) {
+        targets = route.target.split(',').map(s => s.trim()).filter(Boolean);
+        parsedTargets.set(route, targets);
+    }
+    return targets;
+}
+
 export async function proxyRequest(request, env, ctx, url) {
     // ==========================================
     // 2.6 核心反代与调度引擎
     // ==========================================
     let targetUrls = []; let currentMode = 'off'; let enableCache = true; let remainingPath = '';
     let customHeadersRaw = ''; let viewersOn = false;
-    const decodedPath = decodeURIComponent(url.pathname); let matchedPrefix = null;
+    const decodedPath = url.pathname.includes('%') ? decodeURIComponent(url.pathname) : url.pathname; let matchedPrefix = null;
 
     // 热路径配置缓存（60s TTL，单 isolate 内跨请求共享）：命中时零 D1 读；
     // 未命中时一次 batch 拉回 路由全量 + 国家/防盗链/手动重定向白名单 + schema 版本。
@@ -39,12 +50,13 @@ export async function proxyRequest(request, env, ctx, url) {
     if (decodedPath.startsWith('/http://') || decodedPath.startsWith('/https://')) {
         targetUrls = [decodedPath.substring(1)]; remainingPath = '';
     } else {
-        const pathParts = decodedPath.split('/'); const prefix = pathParts[1];
+        const end = decodedPath.indexOf('/', 1);
+        const prefix = end < 0 ? decodedPath.slice(1) : decodedPath.slice(1, end);
         if (!prefix) return new Response(`Not Found`, { status: 404 });
 
         try {
             if (!env.DB) return new Response(`404: Node not found (DB not bound)`, { status: 404 });
-            const loaded = await getConfig(env);
+            const loaded = await getConfig(env, ctx);
             config = loaded.config; cacheHit = loaded.cacheHit; d1Ms = loaded.loadMs;
             if (!config.ok) throw (config.error || new Error('config load failed'));
 
@@ -58,8 +70,8 @@ export async function proxyRequest(request, env, ctx, url) {
             }
 
             currentMode = route.mode || 'off'; enableCache = (route.cache_img !== 'off');
-            matchedPrefix = prefix; remainingPath = '/' + pathParts.slice(2).join('/');
-            targetUrls = route.target.split(',').map(s => s.trim()).filter(Boolean);
+            matchedPrefix = prefix; remainingPath = end < 0 ? '/' : decodedPath.slice(end);
+            targetUrls = targetsFor(route);
             customHeadersRaw = route.custom_headers || '';
             viewersOn = !!route.viewers_enabled;
 
@@ -95,7 +107,7 @@ export async function proxyRequest(request, env, ctx, url) {
     // 直传分支（/https://...）没有匹配路由，前面还没取过 config；这里补一次
     // （命中缓存则零 D1 读），确保国家/防盗链网关对直传请求同样生效。
     if (!config && env.DB) {
-        const loaded = await getConfig(env);
+        const loaded = await getConfig(env, ctx);
         config = loaded.config; cacheHit = loaded.cacheHit; d1Ms = loaded.loadMs;
     }
     // 未绑定 DB 或加载失败：按失败即放行处理（countrySet/hotlinkSet 为 null）。
@@ -159,7 +171,7 @@ export async function proxyRequest(request, env, ctx, url) {
     }
 
     return forwardToNode(request, env, ctx, {
-        targets: targetUrls, path: remainingPath, search: url.search, mode: currentMode, customHeaders: customHeadersRaw,
+        url, targets: targetUrls, path: remainingPath, search: url.search, mode: currentMode, customHeaders: customHeadersRaw,
         cache: enableCache, prefix: matchedPrefix, manualRedirectSet: config && config.manualRedirectSet,
         timing: { tStart, d1Ms, cacheHit },
     });
