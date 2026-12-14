@@ -1,6 +1,5 @@
 import { html, render } from '../html.js';
-import { api } from '../api.js';
-import { confirm, on, toast, toastError, openModal } from '../ui.js';
+import { api, busy, confirm, on, toast, toastError, openModal } from '../ui.js';
 
 export function mount(root) {
     render(root, html`
@@ -19,27 +18,12 @@ export function mount(root) {
         </div>`);
 
     async function purge(btn) {
-        const ok = await confirm({
-            title: '刷新全站海报缓存？',
-            body: '会清空 Cloudflare 节点上的全部海报和静态缓存。之后一段时间加载会变慢。',
-            ok: '执行刷新',
-            danger: true,
+        if (!await confirm({ title: '刷新全站海报缓存？', body: '会清空 Cloudflare 节点上的全部海报和静态缓存。之后一段时间加载会变慢。', ok: '执行刷新', danger: true })) return;
+        await busy(btn, '正在清理…', async () => {
+            try { await api('/api/purge-cache', { method: 'POST' }); toast('缓存已清理，新海报已生效'); }
+            catch (err) { toastError(new Error('缓存清理失败：' + err.message)); }
         });
-        if (!ok) return;
-        btn.disabled = true;
-        btn.textContent = '正在清理…';
-        try {
-            await api('/api/purge-cache', { method: 'POST' });
-            toast('缓存已清理，新海报已生效');
-        } catch (err) {
-            toastError(new Error('缓存清理失败：' + err.message));
-        } finally {
-            btn.disabled = false;
-            btn.textContent = '执行刷新';
-        }
     }
-
-    // logout has no handler here: the shell's document-level data-action="logout" handles it.
     on(root, { purge, openDeploy: openDeployDialog });
 }
 
@@ -59,24 +43,14 @@ function openDeployDialog() {
     const btn = d.querySelector('[data-deploy]');
     btn.onclick = async () => {
         const code = f.file.files[0] ? await f.file.files[0].text() : f.code.value;
-        if (!code.trim()) { toastError(new Error('请先粘贴代码，或选择一个 .js 文件')); return; }
-        const ok = await confirm({
-            title: '覆盖线上 Worker？',
-            body: '如果新代码有错误，这个面板会瘫痪，只能去 Cloudflare 后台恢复。确定代码没有问题吗？',
-            ok: '覆盖部署',
-            danger: true,
+        if (!code.trim()) return toastError(new Error('请先粘贴代码，或选择一个 .js 文件'));
+        if (!await confirm({ title: '覆盖线上 Worker？', body: '如果新代码有错误，这个面板会瘫痪，只能去 Cloudflare 后台恢复。确定代码没有问题吗？', ok: '覆盖部署', danger: true })) return;
+        await busy(btn, '正在部署…', async () => {
+            try {
+                const res = await api('/api/deploy', { method: 'POST', body: { newCode: code } });
+                toast('部署成功' + (res.msg ? '：' + res.msg : '') + '，即将刷新页面');
+                setTimeout(() => location.reload(), 1200);
+            } catch (err) { toastError(new Error('部署失败：' + err.message)); }
         });
-        if (!ok) return;
-        btn.disabled = true;
-        btn.textContent = '正在部署…';
-        try {
-            const res = await api('/api/deploy', { method: 'POST', body: { newCode: code } });
-            toast('部署成功' + (res.msg ? '：' + res.msg : '') + '，即将刷新页面');
-            setTimeout(() => location.reload(), 1200);
-        } catch (err) {
-            toastError(new Error('部署失败：' + err.message));
-            btn.disabled = false;
-            btn.textContent = '部署并重启';
-        }
     };
 }

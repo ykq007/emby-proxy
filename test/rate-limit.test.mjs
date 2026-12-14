@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { rateLimitFixedWindow } from '../src/db/rate-limit.js';
+import { rateLimitFixedWindow } from '../src/db/helpers.js';
 import { createD1Fake } from './helpers/d1-fake.mjs';
 
 function makeDB() {

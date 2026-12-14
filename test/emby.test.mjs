@@ -707,7 +707,7 @@ test.skip('persistHarvestedToken: skipped — requires D1 env.DB (prepare/bind/r
 
 // ── getRecentUa / DEFAULT_EMBY_UA ─────────────────────────────────────────
 
-import { getRecentUa, DEFAULT_EMBY_UA } from '../src/emby/auth.js';
+import { getRecentUa, DEFAULT_EMBY_UA } from '../src/emby/client.js';
 import { createD1Sqlite } from './helpers/d1-sqlite.mjs';
 
 test('getRecentUa: newest non-browser UA from the node logs; browser UAs and other nodes skipped', async () => {

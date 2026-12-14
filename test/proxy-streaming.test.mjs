@@ -2,7 +2,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
-import { UPSTREAM_CB } from '../src/proxy/circuit-breaker.js';
+import { UPSTREAM_CB } from '../src/proxy/engine.js';
 import { __resetConfigCache, __setConfigForTest } from '../src/proxy/config-cache.js';
 import { createD1Fake } from './helpers/d1-fake.mjs';
 

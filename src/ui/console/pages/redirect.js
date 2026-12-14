@@ -1,6 +1,5 @@
 import { html, render } from '../html.js';
-import { api } from '../api.js';
-import { on, toast, toastError } from '../ui.js';
+import { api, busy, on, toast, toastError } from '../ui.js';
 
 export function mount(root) {
     render(root, html`
@@ -12,30 +11,18 @@ export function mount(root) {
 
     const area = root.querySelector('textarea');
     const saveBtn = root.querySelector('[data-action="save"]');
-    const fill = domains => {
-        area.value = (domains || []).join('\n');
-        area.disabled = false;
-        saveBtn.disabled = false;
-    };
-
+    const fill = domains => { area.value = (domains || []).join('\n'); area.disabled = saveBtn.disabled = false; };
     api('/api/manual-redirect-domains').then(d => fill(d.domains), err => {
         toastError(new Error('白名单读取失败：' + err.message));
         area.disabled = false;
     });
-
     return on(root, {
-        save: async btn => {
-            const domains = area.value.split('\n').map(s => s.trim()).filter(Boolean);
-            btn.disabled = true;
+        save: btn => busy(btn, null, async () => {
             try {
-                const d = await api('/api/manual-redirect-domains', { method: 'POST', body: { domains } });
+                const d = await api('/api/manual-redirect-domains', { method: 'POST', body: { domains: area.value.split('\n').map(s => s.trim()).filter(Boolean) } });
                 fill(d.domains);
                 toast(`白名单已保存（${d.domains.length}）`);
-            } catch (err) {
-                toastError(new Error('保存失败：' + err.message));
-            } finally {
-                btn.disabled = false;
-            }
-        },
+            } catch (err) { toastError(new Error('保存失败：' + err.message)); }
+        }),
     });
 }

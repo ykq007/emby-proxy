@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { html, raw } from '../src/ui/console/html.js';
 import { pageFromHash, pageHash, parseHash } from '../src/ui/console/nav.js';
-import { isNewer } from '../src/ui/console/version.js';
+import { isNewer } from '../src/ui/console/update.js';
 
 test('html escapes interpolated values but not nested templates', () => {
     const name = '<img src=x onerror=alert(1)>';

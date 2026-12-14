@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inView, visibleSelection, probeSummary } from '../src/ui/console/pages/overview-list.js';
+import { inView, visibleSelection, probeSummary } from '../src/ui/console/pages/overview-model.js';
 
 const sample = ['down', 'live', 'up', 'stale', 'wait', 'off', 'unknown'].map((status, i) => ({
     status, route: { prefix: 's' + i, remark: '节点' + i, group_name: i % 2 ? '东区' : '西区' },
