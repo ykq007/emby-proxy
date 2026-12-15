@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { guardPrefixScan } from '../src/proxy/scan-guard.js';
+import { guardPrefixScan } from '../src/proxy/request-gate.js';
 import { createD1Fake } from './helpers/d1-fake.mjs';
 
 function makeDB() {

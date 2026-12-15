@@ -1,41 +1,57 @@
 import { html, render } from './html.js';
 
-// Delegated events: <button data-action="save"> inside root calls handlers.save(el, event).
-// Pass type 'change' or 'input' with data-change / data-input attributes the same way.
+export async function api(path, { method = 'GET', body, signal } = {}) {
+    const res = await fetch(path, {
+        method, signal, credentials: 'same-origin',
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (res.status === 401) { location.reload(); throw new Error('登录已失效'); }
+    const text = await res.text();
+    let data = text;
+    try { data = text ? JSON.parse(text) : null; } catch {}
+    if (!res.ok || (data && typeof data === 'object' && data.success === false)) {
+        const msg = data && typeof data === 'object' ? (data.msg || data.error || data.message) : data;
+        throw new Error(msg || `HTTP ${res.status}`);
+    }
+    return data;
+}
+
 export function on(root, handlers, type = 'click') {
     const attr = type === 'click' ? 'action' : type;
     const listener = e => {
         const el = e.target.closest(`[data-${attr}]`);
-        if (!el || !root.contains(el)) return;
-        const fn = handlers[el.dataset[attr]];
-        if (fn) fn(el, e);
+        if (el && root.contains(el)) handlers[el.dataset[attr]]?.(el, e);
     };
     root.addEventListener(type, listener);
     return () => root.removeEventListener(type, listener);
 }
 
+export async function busy(btn, label, fn) {
+    const prev = btn.textContent;
+    btn.disabled = true;
+    if (label) btn.textContent = label;
+    try { return await fn(); }
+    finally { btn.disabled = false; if (label) btn.textContent = prev; }
+}
+
 export function toast(msg, kind = 'ok') {
-    const host = document.getElementById('toasts');
     const el = document.createElement('div');
     el.className = 'toast ' + kind;
     el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
     el.textContent = msg;
     if (kind === 'err') {
         const x = document.createElement('button');
-        x.type = 'button';
-        x.className = 'toast-x';
-        x.setAttribute('aria-label', '关闭');
-        x.textContent = '×';
+        x.type = 'button'; x.className = 'toast-x'; x.setAttribute('aria-label', '关闭'); x.textContent = '×';
         x.onclick = () => el.remove();
         el.append(x);
     }
-    host.append(el);
+    document.getElementById('toasts').append(el);
     setTimeout(() => el.remove(), kind === 'err' ? 8000 : 3000);
 }
 
 export const toastError = err => toast(err?.message || String(err), 'err');
 
-// A <dialog> built on demand and removed on close. Native dialogs trap focus and close on Escape.
 function dialog(className, content) {
     const d = document.createElement('dialog');
     d.className = className;
@@ -54,10 +70,8 @@ function dialog(className, content) {
     return d;
 }
 
-// A centered dialog. Clicking the backdrop or any [data-close] element closes it.
 export const openModal = (content, className = '') => dialog(('modal ' + className).trim(), content);
 
-// Resolves true on OK. A danger confirm puts focus on Cancel.
 export function confirm({ title, body = '', ok = '确定', danger = false }) {
     return new Promise(resolve => {
         const d = dialog('modal', html`
@@ -73,7 +87,6 @@ export function confirm({ title, body = '', ok = '确定', danger = false }) {
     });
 }
 
-// Side panel on desktop, full page on a phone. Returns the <dialog>; its .body is the content element.
 export function openPanel({ title, sub = '', content = '' }) {
     const d = dialog('panel', html`
         <header class="panel-head">
@@ -87,14 +100,12 @@ export function openPanel({ title, sub = '', content = '' }) {
     return d;
 }
 
-// Bottom sheet listing actions or links on a phone.
 export function openSheet(content) {
     const d = dialog('sheet', content);
     d.addEventListener('click', e => { if (e.target.closest('a')) d.close(); });
     return d;
 }
 
-// The one-line health summary in the top bar. level is ok, warn or err.
 export function setStatusLine(text, level = 'ok') {
     const el = document.getElementById('statusLine');
     if (!el) return;

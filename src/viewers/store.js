@@ -142,12 +142,9 @@ export async function updateViewer(env, id, patch) {
 
 export async function deleteViewer(env, id) {
     await dbBatch(env, [
-        dbStmt(env, `DELETE FROM viewers WHERE id = ?`, id),
-        dbStmt(env, `DELETE FROM viewer_access WHERE viewer_id = ?`, id),
         dropViewerSessionsStmt(env, id),
-        revokeViewerTokensStmt(env, id),
-        dbStmt(env, `DELETE FROM watch_state WHERE viewer_id = ?`, id),
-        dbStmt(env, `DELETE FROM playback_slots WHERE viewer_id = ?`, id),
+        ...['viewers', 'viewer_access', 'viewer_tokens', 'watch_state', 'playback_slots']
+            .map(t => dbStmt(env, `DELETE FROM ${t} WHERE ${t === 'viewers' ? 'id' : 'viewer_id'} = ?`, id)),
     ]);
     RESOLVE_MEM.clear(); clearDeviceSessionCache();
 }

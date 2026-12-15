@@ -19,7 +19,7 @@ import {
     __setConfigForTest,
 } from '../src/proxy/config-cache.js';
 import { SCHEMA_VERSION_KEY } from '../src/db/schema.js';
-import { MANUAL_REDIRECT_DOMAINS_KEY } from '../src/routing/manual-redirect-allowlist.js';
+import { MANUAL_REDIRECT_DOMAINS_KEY } from '../src/routing/validate.js';
 import { createD1Fake } from './helpers/d1-fake.mjs';
 
 beforeEach(() => { __resetConfigCache(); });

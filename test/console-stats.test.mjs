@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupLocations, lastDays, parseTraffic, percent, sortByTime, topByTraffic } from '../src/ui/console/pages/stats-format.js';
+import { groupLocations, lastDays, parseTraffic, percent, sortByTime, topByTraffic } from '../src/ui/console/pages/stats.js';
 
 test('parseTraffic reads formatBytes strings and rejects server messages', () => {
     assert.deepEqual(parseTraffic('1.50 GB'), { value: '1.50', unit: 'GB', bytes: 1610612736 });

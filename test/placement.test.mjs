@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { handlePlacement } from '../src/api/placement.js';
+import { handlePlacement } from '../src/api/cf.js';
 import { handleRequest } from '../src/router.js';
 import { createFakeCfApi } from '../src/cf/fakeApi.js';
 

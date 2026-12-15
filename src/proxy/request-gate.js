@@ -1,40 +1,40 @@
-import { loadCountryAllowlist, loadHotlinkHosts } from '../routing/validate.js';
-import { hostMatchesAllowlist } from '../routing/manual-redirect-allowlist.js';
+import { loadCountryAllowlist, loadHotlinkHosts, hostMatchesAllowlist } from '../routing/validate.js';
+import { rateLimitFixedWindow } from '../db/helpers.js';
 
-export function requestCountry(request) {
-    return (request.cf?.country ?? request.headers.get('cf-ipcountry') ?? '').toUpperCase();
-}
+export const requestCountry = (request) =>
+    (request.cf?.country ?? request.headers.get('cf-ipcountry') ?? '').toUpperCase();
 
 export function decideCountryGate(request, allowSet) {
     if (!allowSet) return null;
     const country = requestCountry(request);
-    if (!country || country === 'XX' || !allowSet.has(country)) {
-        return new Response('Forbidden: country not allowed', { status: 403 });
-    }
-    return null;
+    return !country || country === 'XX' || !allowSet.has(country)
+        ? new Response('Forbidden: country not allowed', { status: 403 })
+        : null;
 }
 
 export function decideHotlinkGate(request, hotlinkSet) {
     if (!hotlinkSet) return null;
     const ref = request.headers.get('referer') || request.headers.get('referrer') || '';
     if (!ref) return null;
-
     let refHost = '';
-    try { refHost = new URL(ref).host.toLowerCase(); } catch (e) { }
+    try { refHost = new URL(ref).host.toLowerCase(); } catch {}
     const selfHost = new URL(request.url).host.toLowerCase();
-    if (refHost && refHost !== selfHost && !hostMatchesAllowlist(refHost, hotlinkSet)) {
-        return new Response('Forbidden: hotlink not allowed', { status: 403 });
-    }
-    return null;
+    return refHost && refHost !== selfHost && !hostMatchesAllowlist(refHost, hotlinkSet)
+        ? new Response('Forbidden: hotlink not allowed', { status: 403 })
+        : null;
 }
 
-// config 由调用方（引擎热路径）通过 config-cache.getConfig(env) 预取，
-// 内含 countrySet/hotlinkSet，避免每请求各发一次 D1 读。
-// 未传 config（其他调用方/旧测试）时退回逐次 D1 读取，行为与之前完全一致。
 export async function applyRequestGate(request, env, config = null) {
-    const countrySet = config ? config.countrySet : await loadCountryAllowlist(env);
-    const countryBlocked = decideCountryGate(request, countrySet);
+    const countryBlocked = decideCountryGate(request, config ? config.countrySet : await loadCountryAllowlist(env));
     if (countryBlocked) return countryBlocked;
-    const hotlinkSet = config ? config.hotlinkSet : await loadHotlinkHosts(env);
-    return decideHotlinkGate(request, hotlinkSet);
+    return decideHotlinkGate(request, config ? config.hotlinkSet : await loadHotlinkHosts(env));
+}
+
+export async function guardPrefixScan(env, ip, now) {
+    if (!env.DB || !ip || ip === 'Unknown') return null;
+    try {
+        return await rateLimitFixedWindow(env, ip, now, {
+            table: 'scan_rl', minuteLimit: 30, hourlyLimit: 200, banMs: 3600000, reason: 'prefix-scan',
+        });
+    } catch { return null; }
 }

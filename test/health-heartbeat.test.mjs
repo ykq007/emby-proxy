@@ -5,7 +5,7 @@ import { ensureSchema, __resetSchemaReadyForTest } from '../src/db/schema.js';
 import { handleSystem } from '../src/api/system.js';
 import { handleStatusApi } from '../src/api/status.js';
 import { loadStatusData } from '../src/status/page.js';
-import { maybeRollupHourly } from '../src/probes/alerts.js';
+import { maybeRollupHourly } from '../src/probes/probe.js';
 
 const hour = 1800000000;
 const start = hour + 1500;

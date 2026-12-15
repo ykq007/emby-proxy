@@ -5,7 +5,7 @@
 // 会话 { token, userId, serverId, ident } 加密存 viewer_device_sessions，isolate 内再缓存一层。
 import { dbFirst, dbRun } from '../db/helpers.js';
 import { encryptToken, decryptToken } from '../emby/tokens.js';
-import { resolveCreds, getRecentUa, DEFAULT_EMBY_UA } from '../emby/auth.js';
+import { resolveCreds, getRecentUa, DEFAULT_EMBY_UA } from '../emby/client.js';
 import { fetchEmbyJsonWithFallback } from '../emby/client.js';
 import { parseCustomHeadersForProbe } from '../emby/headers.js';
 

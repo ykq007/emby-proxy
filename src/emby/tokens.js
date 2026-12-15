@@ -1,20 +1,6 @@
 import { cacheEmbyAuthToken } from '../routing/route.js';
 
-// 进程内令牌写入去抖（prefix -> { token, writtenAt })
 export const HARVEST_MEM = new Map();
-
-export async function tokenKey(env, prefix) {
-    const ikm = new TextEncoder().encode(String(env.ADMIN_TOKEN || ''));
-    const baseKey = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveKey']);
-    return await crypto.subtle.deriveKey(
-        { name: 'HKDF', hash: 'SHA-256',
-          salt: new TextEncoder().encode(String(prefix || '')),
-          info: new TextEncoder().encode('emby-proxy:harvested-token') },
-        baseKey,
-        { name: 'AES-GCM', length: 256 },
-        false, ['encrypt', 'decrypt']
-    );
-}
 
 export function b64encode(bytes) {
     let s = '';
@@ -28,96 +14,54 @@ export function b64decode(str) {
     return out;
 }
 
-// 凭据密钥：与 tokenKey 不同，使用固定 salt/info，不依赖 route prefix。
-// 这样 route 改名或全局共享凭据都用同一把密钥，密文无需随 prefix 重新加密。
-async function credKey(env) {
-    const ikm = new TextEncoder().encode(String(env.ADMIN_TOKEN || ''));
-    const baseKey = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveKey']);
-    return await crypto.subtle.deriveKey(
-        { name: 'HKDF', hash: 'SHA-256',
-          salt: new TextEncoder().encode('emby-proxy:credential'),
-          info: new TextEncoder().encode('emby-proxy:credential-v1') },
-        baseKey,
-        { name: 'AES-GCM', length: 256 },
-        false, ['encrypt', 'decrypt']
+async function deriveAesKey(env, salt, info) {
+    const enc = new TextEncoder();
+    const baseKey = await crypto.subtle.importKey('raw', enc.encode(String(env.ADMIN_TOKEN || '')), 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+        { name: 'HKDF', hash: 'SHA-256', salt: enc.encode(salt), info: enc.encode(info) },
+        baseKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
     );
 }
 
-// 加密任意机密串（如 Emby 密码）。返回 "iv.ct"（base64）。空串原样返回 ''。
-export async function encryptSecret(env, plaintext) {
-    if (!plaintext) return '';
-    const key = await credKey(env);
+export const tokenKey = (env, prefix) => deriveAesKey(env, String(prefix || ''), 'emby-proxy:harvested-token');
+const credKey = (env) => deriveAesKey(env, 'emby-proxy:credential', 'emby-proxy:credential-v1');
+
+async function aesEncrypt(key, plaintext) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plaintext));
     return b64encode(iv) + '.' + b64encode(new Uint8Array(ct));
 }
 
-export async function decryptSecret(env, blob) {
-    if (!blob || typeof blob !== 'string' || blob.indexOf('.') < 0) return null;
+async function aesDecrypt(key, blob) {
+    if (!blob || typeof blob !== 'string') return null;
     const parts = blob.split('.');
     if (parts.length !== 2) return null;
     try {
         const iv = b64decode(parts[0]);
-        const ct = b64decode(parts[1]);
         if (iv.length !== 12) return null;
-        const key = await credKey(env);
-        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
-        return new TextDecoder().decode(pt);
-    } catch (e) {
-        return null;
-    }
+        return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, b64decode(parts[1])));
+    } catch { return null; }
 }
 
-export async function encryptToken(env, prefix, token) {
-    const key = await tokenKey(env, prefix);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(token));
-    return b64encode(iv) + '.' + b64encode(new Uint8Array(ct));
-}
-
-export async function decryptToken(env, prefix, blob) {
-    if (!blob || typeof blob !== 'string' || blob.indexOf('.') < 0) return null;
-    const parts = blob.split('.');
-    if (parts.length !== 2) return null;
-    try {
-        const iv = b64decode(parts[0]);
-        const ct = b64decode(parts[1]);
-        if (iv.length !== 12) return null;
-        const key = await tokenKey(env, prefix);
-        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
-        return new TextDecoder().decode(pt);
-    } catch (e) {
-        return null;
-    }
-}
+export async function encryptSecret(env, plaintext) { return plaintext ? aesEncrypt(await credKey(env), plaintext) : ''; }
+export async function decryptSecret(env, blob) { return aesDecrypt(await credKey(env), blob); }
+export async function encryptToken(env, prefix, token) { return aesEncrypt(await tokenKey(env, prefix), token); }
+export async function decryptToken(env, prefix, blob) { return aesDecrypt(await tokenKey(env, prefix), blob); }
 
 export function extractEmbyToken(request) {
     const h = request.headers;
-    let t = h.get('X-Emby-Token') || h.get('X-MediaBrowser-Token');
-    if (t) return t.trim();
+    const direct = h.get('X-Emby-Token') || h.get('X-MediaBrowser-Token');
+    if (direct) return direct.trim();
     const ea = h.get('X-Emby-Authorization');
-    if (ea) {
-        const m = /Token="?([^",\s]+)"?/i.exec(ea);
-        if (m) return m[1].trim();
-    }
+    const eaMatch = ea && /Token="?([^",\s]+)"?/i.exec(ea);
+    if (eaMatch) return eaMatch[1].trim();
     const auth = h.get('Authorization');
-    if (auth) {
-        const m = /MediaBrowser[^,]*Token="?([^",\s]+)"?/i.exec(auth);
-        if (m) return m[1].trim();
-    }
-    try {
-        const u = new URL(request.url);
-        const q = u.searchParams.get('api_key');
-        if (q) return q.trim();
-    } catch (e) { /* ignore */ }
-    return null;
+    const authMatch = auth && /MediaBrowser[^,]*Token="?([^",\s]+)"?/i.exec(auth);
+    if (authMatch) return authMatch[1].trim();
+    try { return new URL(request.url).searchParams.get('api_key')?.trim() || null; } catch { return null; }
 }
 
 export async function persistHarvestedToken(env, prefix, token, now) {
-    try {
-        const blob = await encryptToken(env, prefix, token);
-        await cacheEmbyAuthToken(env, prefix, blob, now);
-    } catch (e) {
-        console.log('persistHarvestedToken error:', e.message);
-    }
+    try { await cacheEmbyAuthToken(env, prefix, await encryptToken(env, prefix, token), now); }
+    catch (e) { console.log('persistHarvestedToken error:', e.message); }
 }

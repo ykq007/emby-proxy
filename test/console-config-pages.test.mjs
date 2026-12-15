@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formFromPlacement, placementBody, placementLabel } from '../src/ui/console/pages/tools-placement.js';
-import { isFull, matrixColumns, quotaRoom, usedByNode } from '../src/ui/console/pages/viewers-model.js';
+import { formFromPlacement, placementBody, placementLabel } from '../src/ui/console/pages/tools.js';
+import { isFull, matrixColumns, quotaRoom, usedByNode } from '../src/ui/console/pages/viewers.js';
 
 test('formFromPlacement reads the live placement into the picker', () => {
     assert.deepEqual(formFromPlacement({ mode: 'smart' }), { mode: 'smart', region: '', custom: '' });

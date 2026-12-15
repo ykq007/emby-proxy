@@ -15,7 +15,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { proxyRequest, orderUpstreamsByHealth, markUpstreamFailure, markUpstreamSuccess, UPSTREAM_CB } from '../src/proxy/engine.js';
-import { createMemoryManualRedirectAllowlist } from '../src/routing/manual-redirect-allowlist.js';
+import { createMemoryManualRedirectAllowlist } from '../src/routing/validate.js';
 import { __setConfigForTest, __resetConfigCache } from '../src/proxy/config-cache.js';
 import { createD1Fake } from './helpers/d1-fake.mjs';
 

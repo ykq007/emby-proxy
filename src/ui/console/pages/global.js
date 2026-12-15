@@ -1,13 +1,11 @@
 import { html, render } from '../html.js';
-import { api } from '../api.js';
-import { on, toast, toastError } from '../ui.js';
+import { api, busy, on, toast, toastError } from '../ui.js';
 
 export function mount(root) {
     render(root, html`
-        <div class="sec"><p class="muted">每分钟探测一次。连续 5 分钟失败发出告警。开启监控的节点自动拉取媒体计数。</p></div>
         <form class="sec" data-submit="country">
-            <div class="sec-head"><h2>代理国家白名单</h2><p>只允许这些国家或地区的客户端走反代。管理端点不受影响。留空即关闭。</p></div>
-            <label class="field gl-list"><span>国家代码，逗号分隔</span><input name="v" placeholder="例：CN,HK,TW" autocomplete="off"></label>
+            <div class="sec-head"><h2>国家访问白名单</h2><p>按 Cloudflare 的国家代码限制代理访问，多个用逗号分隔。留空即不限制。</p></div>
+            <label class="field gl-list"><span>国家代码，逗号分隔</span><input name="v" placeholder="例：CN,HK,TW,JP,SG,US" autocomplete="off"></label>
             <div class="sec-actions"><button class="btn pri">保存</button></div>
         </form>
         <form class="sec" data-submit="hotlink">
@@ -25,7 +23,6 @@ export function mount(root) {
         </form>`);
 
     const form = name => root.querySelector(`[data-submit="${name}"]`);
-
     async function load() {
         try {
             const [flags, creds] = await Promise.all([api('/api/status/global-flags'), api('/api/status/emby-creds')]);
@@ -36,22 +33,18 @@ export function mount(root) {
             form('creds').pass.placeholder = creds.has_password ? '已设置（留空不改）' : '留空不改';
         } catch (err) { toastError(err); }
     }
-
-    async function save(f, body, done = '已保存') {
-        const btn = f.querySelector('button');
-        btn.disabled = true;
+    const save = (f, body, done = '已保存') => busy(f.querySelector('button'), null, async () => {
         try {
             await api(f.dataset.submit === 'creds' ? '/api/status/emby-creds' : '/api/status/global-flags', { method: 'POST', body });
             toast(done);
             await load();
-        } catch (err) { toastError(err); } finally { btn.disabled = false; }
-    }
+        } catch (err) { toastError(err); }
+    });
 
     on(root, {
         country: (f, e) => { e.preventDefault(); save(f, { country_allowlist: f.v.value.trim() }); },
         hotlink: (f, e) => { e.preventDefault(); save(f, { hotlink_allow_hosts: f.v.value.trim() }); },
         creds: (f, e) => { e.preventDefault(); save(f, { username: f.user.value.trim(), password: f.pass.value }, '共享账号已保存'); },
     }, 'submit');
-
     load();
 }
